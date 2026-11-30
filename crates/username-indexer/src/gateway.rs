@@ -215,6 +215,101 @@ mod tests {
         );
     }
 
+    /// A block's `System::Events` bytes: each record in the `ApplyExtrinsic(0)`
+    /// phase with no topics, its event encoded against the vendored Asset Hub
+    /// metadata's `RuntimeEvent` by pallet, variant and field name, so a
+    /// rename in a refreshed blob fails here rather than on a live chain.
+    fn recorded_events(metadata: &subxt::Metadata, events: Vec<subxt::dynamic::Value>) -> Vec<u8> {
+        use subxt::ext::codec::{Compact, Encode};
+        use subxt::ext::scale_encode::EncodeAsType;
+
+        let event_ty = metadata.outer_enums().event_enum_ty();
+        let mut bytes = Compact(u32::try_from(events.len()).expect("a few events")).encode();
+        for event in events {
+            bytes.push(0); // Phase::ApplyExtrinsic
+            0_u32.encode_to(&mut bytes);
+            event
+                .encode_as_type_to(event_ty, metadata.types(), &mut bytes)
+                .expect("the event encodes against the vendored metadata");
+            Compact(0_u32).encode_to(&mut bytes); // topics
+        }
+        bytes
+    }
+
+    fn account(byte: u8) -> subxt::dynamic::Value {
+        subxt::dynamic::Value::from_bytes([byte; 32])
+    }
+
+    fn label(text: &str) -> subxt::dynamic::Value {
+        subxt::dynamic::Value::from_bytes(text.as_bytes())
+    }
+
+    #[test]
+    fn accounts_from_events_reads_the_vendored_gateway_events() {
+        use subxt::dynamic::Value;
+
+        let metadata = chain_types::asset_hub::metadata_arc();
+        let bytes = recorded_events(
+            &metadata,
+            vec![
+                Value::unnamed_variant(
+                    "System",
+                    [Value::named_variant(
+                        "NewAccount",
+                        [("account", account(9))],
+                    )],
+                ),
+                Value::unnamed_variant(
+                    PALLET,
+                    [Value::named_variant(
+                        "NameReserved",
+                        [
+                            ("candidate", account(1)),
+                            ("attester", account(8)),
+                            ("lite_label", label("alicex.07")),
+                            ("chat_key", Value::from_bytes([4; 65])),
+                            ("reserved_base_label", Value::unnamed_variant("None", [])),
+                        ],
+                    )],
+                ),
+                Value::unnamed_variant(
+                    PALLET,
+                    [Value::named_variant(
+                        "NameRegistered",
+                        [
+                            ("alias", Value::from_bytes([5; 32])),
+                            ("account", account(2)),
+                            ("label", label("alice")),
+                            (
+                                "link",
+                                Value::unnamed_variant("LiteUsername", [label("alicex.07")]),
+                            ),
+                        ],
+                    )],
+                ),
+            ],
+        );
+
+        let config = subxt::PolkadotConfig::builder()
+            .use_historic_types(false)
+            .set_spec_version_for_block_ranges([subxt::config::substrate::SpecVersionForRange {
+                block_range: 0..u64::MAX,
+                spec_version: 0,
+                transaction_version: 0,
+            }])
+            .set_metadata_for_spec_versions([(0, metadata)])
+            .build();
+        let client = subxt::OfflineClient::new_with_config(config);
+        let at = client.at_block(0_u64).expect("an offline block");
+        let events = at.events().from_bytes(bytes);
+
+        assert_eq!(
+            accounts_from_events(&events).expect("decodable"),
+            vec![[1; 32], [2; 32]],
+            "the reserved candidate then the registered account; other pallets skipped"
+        );
+    }
+
     /// Reads a page of `AccountNames` and scans recent blocks for gateway
     /// events on a live Asset Hub, decoding both with these types. Either may
     /// be empty on a quiet network; anything read that does not decode fails
