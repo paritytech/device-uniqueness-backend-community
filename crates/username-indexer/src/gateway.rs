@@ -30,7 +30,8 @@ pub(crate) fn account_names() -> DynamicAddress<(AccountId32,), AccountNameRecor
 #[derive(Debug, Clone, PartialEq, Eq, DecodeAsType)]
 #[decode_as_type(crate_path = "subxt::ext::scale_decode")]
 pub(crate) struct AccountNameRecord {
-    /// The most recently reserved device-name label, `<base>.<digits>`.
+    /// The account's device-name label, `<base>.<digits>`. `reserve_name`
+    /// rejects a candidate that already holds one, so there is only ever one.
     pub lite: Option<NameEntry>,
     /// The registered full-person label.
     pub full: Option<NameEntry>,
