@@ -203,6 +203,10 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
 
+      # Bake passes it to the build, which has no `.git` to read it from.
+      - name: Record the commit for /api/v1/version
+        run: echo "DUB_GIT_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+
       # A full workspace compile inside bake; the hosted runner's disk is thin.
       - name: Reclaim runner disk
         run: |

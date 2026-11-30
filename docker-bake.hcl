@@ -31,6 +31,12 @@ variable "DUB_NETWORK" {
   default = "testnet"
 }
 
+# The commit `/api/v1/version` reports. `.git` is not in the build context, so
+# CI sets this from its checkout; empty, the binary reports `null`.
+variable "DUB_GIT_COMMIT" {
+  default = ""
+}
+
 # Cache refs are opt-in so a laptop build needs no registry. CI sets them to a
 # registry-backed cache; a plain `docker buildx bake` ignores them.
 variable "CACHE_FROM" { default = "" }
@@ -70,7 +76,7 @@ function "cache_to" {
 target "_common" {
   context    = "."
   dockerfile = "Dockerfile"
-  args       = { DUB_NETWORK = DUB_NETWORK }
+  args       = { DUB_NETWORK = DUB_NETWORK, DUB_GIT_COMMIT = DUB_GIT_COMMIT }
   cache-from = cache_from()
   cache-to   = cache_to()
 }

@@ -88,6 +88,7 @@ jobs:
           docker buildx build --target binaries \
             --platform ${{ matrix.target.platform }} \
             --build-arg DUB_NETWORK=${{ matrix.network }} \
+            --build-arg DUB_GIT_COMMIT="$(git rev-parse HEAD)" \
             --output "type=local,dest=${{ runner.temp }}/bin" .
 
       - name: Package the binary
@@ -129,7 +130,7 @@ jobs:
       - name: Build the release binary
         env:
           DUB_NETWORK: ${{ matrix.network }}
-        run: cargo build --release -p dub
+        run: DUB_GIT_COMMIT="$(git rev-parse HEAD)" cargo build --release -p dub
       - name: Package the binary
         env:
           VERSION: ${{ needs.version.outputs.version }}

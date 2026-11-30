@@ -86,7 +86,9 @@ Each service's boundary, persistence, endpoints, and data-flow invariants are in
   `docker buildx bake all` builds it from one `cargo build -p dub`. What makes a container a given
   service is its role — compose `command: ["--role", "<svc>"]` — never a different image. The image
   carries `ENTRYPOINT ["dub"]` and **no `CMD`**, so an argument-less container fails loudly instead
-  of defaulting into somebody's service.
+  of defaulting into somebody's service. The build context excludes `.git`, so the commit that
+  `/api/v1/version` reports comes from the `DUB_GIT_COMMIT` build arg; `image.yml` and `release.yml`
+  set it from their checkout, and a build without it reports `commit: null`.
   `scripts/verify_role_split.sh` (in `check.yml`) fails if a compose service names a role
   `dub --list-roles` does not accept, if a role is claimed by more than one or by none, if a
   service name and its role disagree, if the services drift onto different image references, or if a

@@ -23,6 +23,9 @@
 FROM rust:1.95-bookworm AS builder
 # The People runtime this image targets: testnet or polkadot.
 ARG DUB_NETWORK=testnet
+# The commit `/api/v1/version` reports. `.git` is not in the build context, so
+# the caller passes it; unset, the binary reports `null`.
+ARG DUB_GIT_COMMIT
 WORKDIR /app
 COPY . .
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
