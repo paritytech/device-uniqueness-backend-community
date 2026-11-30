@@ -58,6 +58,24 @@ pub enum IndexError {
     Database(#[from] sqlx::Error),
     #[error("finalized block number {0} exceeds the database range")]
     SnapshotNumber(u64),
+    /// An account's `AccountNames` value does not decode against the
+    /// connected runtime. Sync retries the block, so this stalls the indexer
+    /// until the types in [`crate::gateway`] match the pallet again.
+    #[error(
+        "decoding DotnsGateway::AccountNames for {account} at block #{block_number} \
+         (0x{block_hash}): {source}"
+    )]
+    AccountNames {
+        /// The account whose value does not decode, SS58 (hex if that fails).
+        account: String,
+        /// The block it was read at.
+        block_number: u64,
+        /// That block's hash, as hex.
+        block_hash: String,
+        /// The decode error.
+        #[source]
+        source: BoxError,
+    },
 }
 
 /// Index every finalized block from the stored checkpoint up to the head,
@@ -495,9 +513,13 @@ async fn row_at(
     else {
         return Ok(None);
     };
-    let names: AccountNameRecord = value
-        .decode()
-        .map_err(|source| IndexError::Storage(Box::new(source)))?;
+    let names: AccountNameRecord = value.decode().map_err(|source| IndexError::AccountNames {
+        account: crate::ss58::encode(&account, ss58_prefix)
+            .unwrap_or_else(|_| format!("0x{}", hex::encode(account))),
+        block_number: at.block_number(),
+        block_hash: hex::encode(at.block_hash().0),
+        source: Box::new(source),
+    })?;
     Ok(Some(gateway::assigned_username(
         account,
         names,
