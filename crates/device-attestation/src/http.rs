@@ -10,7 +10,7 @@ use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
 use http_common::error::not_found;
-use http_common::layers;
+use http_common::{layers, version};
 
 use self::state::AppState;
 use crate::{auth, queue, usernames};
@@ -23,6 +23,7 @@ pub fn routes(state: AppState) -> Router {
     layers::standard_layers(
         Router::new()
             .merge(health)
+            .merge(version::router())
             .merge(router(state))
             .fallback(not_found),
     )

@@ -11,7 +11,7 @@ use axum::extract::State;
 use axum::routing::post;
 use axum::{Json, Router};
 use http_common::error::not_found;
-use http_common::{health, layers, AuthSubject};
+use http_common::{health, layers, version, AuthSubject};
 use time::OffsetDateTime;
 
 use self::error::{AppError, AppResult, FieldError};
@@ -46,6 +46,7 @@ pub fn routes(state: AppState) -> Router {
     layers::standard_layers(
         Router::new()
             .merge(health)
+            .merge(version::router())
             .merge(router(state))
             .fallback(not_found),
     )

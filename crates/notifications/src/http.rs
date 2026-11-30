@@ -6,7 +6,7 @@ pub mod state;
 
 use axum::routing::post;
 use axum::Router;
-use http_common::{health, layers};
+use http_common::{health, layers, version};
 
 pub use self::state::AppState;
 
@@ -28,7 +28,12 @@ pub fn router(state: AppState) -> Router {
 /// production middleware stack. No `fallback` — see [`router`].
 pub fn routes(state: AppState) -> Router {
     let health = health::router("notifications", readiness).with_state(state.clone());
-    layers::standard_layers(Router::new().merge(health).merge(router(state)))
+    layers::standard_layers(
+        Router::new()
+            .merge(health)
+            .merge(version::router())
+            .merge(router(state)),
+    )
 }
 
 /// Stateless and DB-free: if the process serves, it is ready — no external probe.

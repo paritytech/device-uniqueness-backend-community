@@ -706,6 +706,7 @@ mod tests {
             "/healthcheck",
             "/livez",
             "/readyz",
+            "/api/v1/version",
             "/.well-known/jwks.json",
             "/api/v1/attester",
             "/api/v1/auth/challenges",

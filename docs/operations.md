@@ -366,6 +366,7 @@ dub --healthcheck --url http://127.0.0.1:8081/readyz
 
 ```bash
 curl -fsS https://<domain>/readyz                                    # {"chain":"up","db":"up",…}
+curl -fsS https://<domain>/api/v1/version                            # {"version":"…","commit":"…","network":"…"}
 curl -fsS https://<domain>/api/v1/attester
 curl -fsS 'https://<domain>/api/v1/usernames/search?prefix=alice'    # routed to the indexer
 curl -fsS https://<domain>/docs/ -o /dev/null                        # the API reference

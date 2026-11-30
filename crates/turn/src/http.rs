@@ -14,7 +14,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use http_common::error::not_found;
 use http_common::rate_limiter::Paid;
-use http_common::{health, layers, AuthSubject};
+use http_common::{health, layers, version, AuthSubject};
 
 use crate::proof::roots::PersonhoodCollection;
 
@@ -89,6 +89,7 @@ pub fn routes(state: AppState) -> Router {
     layers::standard_layers(
         Router::new()
             .merge(health)
+            .merge(version::router())
             .merge(router(state))
             .fallback(not_found),
     )

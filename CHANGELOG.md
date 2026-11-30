@@ -60,6 +60,7 @@ plan that rotation with the app teams. Local checkouts run `just dev-secrets`.
 
 - `just dev-secrets` (`scripts/dev_secrets.sh`) writes a fresh JWT seed, its
   public key and, under `coturn`, a `TURN_SECRET` into `.env`.
+- **`GET /api/v1/version` reports the running build.** Every HTTP role, `all-in-one` included, answers `{version, commit, network}` for the binary that is running: the workspace version, the git commit it was built from, and its `DUB_NETWORK`. All three are compiled in, so a deployment setting can't change or disable them. Published images and release binaries record the commit; a build that does not pass `DUB_GIT_COMMIT` reports `commit: null`.
 
 ## [0.9.0] - 2026-11-19
 

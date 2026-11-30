@@ -9,6 +9,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+# Only for the `DUB_NETWORK` name `/api/v1/version` reports; no chain types.
+build = "../chain-types/build.rs"
 
 [dependencies]
 jwt-verify.workspace = true
@@ -20,7 +22,9 @@ metrics-exporter-prometheus.workspace = true
 tower-http = { version = "0.6", features = ["trace", "timeout", "request-id"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+utoipa.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
 ed25519-dalek = "2"

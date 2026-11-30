@@ -2242,12 +2242,14 @@ dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
  "moka",
+ "serde",
  "serde_json",
  "thiserror 2.0.18",
  "tokio",
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "utoipa",
 ]
 
 [[package]]
