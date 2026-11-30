@@ -61,6 +61,19 @@ plan that rotation with the app teams. Local checkouts run `just dev-secrets`.
 - `just dev-secrets` (`scripts/dev_secrets.sh`) writes a fresh JWT seed, its
   public key and, under `coturn`, a `TURN_SECRET` into `.env`.
 
+### Fixed
+
+- **The dotNS lane no longer parks after a runtime upgrade that only
+  renumbers types.** The `DotnsGateway::reserve_name` check compared type ids,
+  which are indices into each runtime's own registry; it now compares argument
+  names in order and the call's structural type hash, and a real type change
+  reports as such instead of printing two identical name lists. (#121)
+- **A failed chain dial no longer leaks its websocket.** subxt's background
+  driver kept the connection open after the client was dropped, so the writer's
+  DotnsGateway retry left one Asset Hub connection open every 30 s until the
+  node refused new ones (`429 Too many connections`). The connections the
+  writer and the API dial now close when their last client is dropped. (#121)
+
 ## [0.9.0] - 2026-11-19
 
 Runtime versions this release targets:

@@ -111,12 +111,16 @@ fn decode_queue_len(bytes: &[u8]) -> anyhow::Result<u32> {
 pub struct PeopleChain {
     client: OnlineClient<PeopleConfig>,
     rpc: LegacyRpcMethods<RpcConfigFor<PeopleConfig>>,
+    _driver: Option<chain_client::BackendDriver>,
 }
 
 impl PeopleChain {
     pub async fn connect(url: &str) -> anyhow::Result<Self> {
-        let (client, rpc) = chain_client::connect_with_rpc(url).await?;
-        let self_ = Self::from_parts(client, rpc);
+        let connection = chain_client::connect_with_rpc(url).await?;
+        let self_ = Self {
+            _driver: Some(connection.driver),
+            ..Self::from_parts(connection.client, connection.rpc)
+        };
         self_.check_attest_shape().await?;
         Ok(self_)
     }
@@ -127,18 +131,13 @@ impl PeopleChain {
     /// two is read again per pass, since the runtime can upgrade while we run.
     async fn check_attest_shape(&self) -> anyhow::Result<()> {
         let vendored_call = extract_call_fields(
-            chain_types::metadata_arc(),
+            &chain_types::metadata_arc(),
             PALLET,
             "attest",
             /* vendored= */ true,
         )?;
         let metadata = self.client.at_current_block().await?.metadata();
-        let call = extract_call_fields(
-            metadata.clone(),
-            PALLET,
-            "attest",
-            /* vendored= */ false,
-        )?;
+        let call = extract_call_fields(&metadata, PALLET, "attest", /* vendored= */ false)?;
         check_pallet_call_arg_names(
             vendored_call.fields.as_slice(),
             Pallet::PeopleLite,
@@ -157,6 +156,7 @@ impl PeopleChain {
         Self {
             client,
             rpc: LegacyRpcMethods::new(rpc),
+            _driver: None,
         }
     }
 

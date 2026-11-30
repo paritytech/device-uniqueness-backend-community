@@ -1,9 +1,15 @@
 // Copyright (C) 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
+use std::sync::Arc;
+
 use chain_types::{AssetHubConfig, PeopleConfig};
+use subxt::backend::CombinedBackend;
+use subxt::error::OnlineClientError;
+use subxt::ext::futures::StreamExt as _;
 use subxt::OnlineClient;
 use subxt_rpcs::client::{ReconnectingRpcClient, RpcClient};
+use tokio::task::AbortHandle;
 
 #[derive(Debug, thiserror::Error)]
 /// A chain that could not be reached, or whose metadata would not load.
@@ -30,71 +36,122 @@ pub enum ConnectError {
     },
 }
 
+/// The task that drives a client's `chainHead_v1_follow` subscription.
+#[derive(Clone)]
+pub struct BackendDriver(#[allow(dead_code)] Arc<DriverTask>);
+
+impl std::fmt::Debug for BackendDriver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BackendDriver").finish_non_exhaustive()
+    }
+}
+
+/// Aborts the driver task on drop, unless [`DriverTask::detach`]ed.
+struct DriverTask(Option<AbortHandle>);
+
+impl DriverTask {
+    fn detach(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for DriverTask {
+    fn drop(&mut self) {
+        if let Some(task) = self.0.take() {
+            task.abort();
+        }
+    }
+}
+
+/// A connected chain client.
+pub struct Connection<T: subxt::Config> {
+    pub client: OnlineClient<T>,
+    pub rpc: RpcClient,
+    pub driver: BackendDriver,
+}
+
 /// Connect to a People Chain RPC and load its metadata.
 pub async fn connect(url: &str) -> Result<OnlineClient<PeopleConfig>, ConnectError> {
-    connect_as::<PeopleConfig>(
+    let (client, _, driver) = connect_as::<PeopleConfig>(
         url,
         "People Chain",
         Some(chain_types::vendored_spec_version()),
     )
-    .await
+    .await?;
+    driver.detach();
+    Ok(client)
 }
 
 /// [`connect`], also handing back the RPC client the online client was built
-/// on — what the batched reads in [`crate::storage`] need.
-pub async fn connect_with_rpc(
-    url: &str,
-) -> Result<(OnlineClient<PeopleConfig>, RpcClient), ConnectError> {
-    connect_as_with_rpc::<PeopleConfig>(
-        url,
-        "People Chain",
-        Some(chain_types::vendored_spec_version()),
-    )
-    .await
+/// on and the [`BackendDriver`] that owns the connection.
+pub async fn connect_with_rpc(url: &str) -> Result<Connection<PeopleConfig>, ConnectError> {
+    Ok(connection(
+        connect_as::<PeopleConfig>(
+            url,
+            "People Chain",
+            Some(chain_types::vendored_spec_version()),
+        )
+        .await?,
+    ))
 }
 
 /// Connect to an Asset Hub RPC and load its metadata.
 pub async fn connect_asset_hub(url: &str) -> Result<OnlineClient<AssetHubConfig>, ConnectError> {
-    connect_as::<AssetHubConfig>(url, "Asset Hub", None).await
+    let (client, _, driver) = connect_as::<AssetHubConfig>(url, "Asset Hub", None).await?;
+    driver.detach();
+    Ok(client)
 }
 
+/// [`connect_asset_hub`], also handing back the RPC client and the
+/// [`BackendDriver`] that owns the connection.
 pub async fn connect_asset_hub_with_rpc(
     url: &str,
-) -> Result<(OnlineClient<AssetHubConfig>, RpcClient), ConnectError> {
-    connect_as_with_rpc::<AssetHubConfig>(url, "Asset Hub", None).await
+) -> Result<Connection<AssetHubConfig>, ConnectError> {
+    Ok(connection(
+        connect_as::<AssetHubConfig>(url, "Asset Hub", None).await?,
+    ))
 }
 
-async fn connect_as_with_rpc<T: subxt::Config + Default>(
-    url: &str,
-    chain: &'static str,
-    vendored_spec_version: Option<u32>,
-) -> Result<(OnlineClient<T>, RpcClient), ConnectError> {
-    let rpc = reconnecting_rpc_client(url, chain).await?;
-    let client = OnlineClient::<T>::from_rpc_client(rpc.clone())
-        .await
-        .map_err(|source| ConnectError::Client {
-            chain,
-            url: url.to_string(),
-            source,
-        })?;
-    report_runtime_version(&client, chain, url, vendored_spec_version).await;
-    Ok((client, rpc))
+fn connection<T: subxt::Config>(
+    (client, rpc, driver): (OnlineClient<T>, RpcClient, DriverTask),
+) -> Connection<T> {
+    Connection {
+        client,
+        rpc,
+        driver: BackendDriver(Arc::new(driver)),
+    }
 }
 
 async fn connect_as<T: subxt::Config + Default>(
     url: &str,
     chain: &'static str,
     vendored_spec_version: Option<u32>,
-) -> Result<OnlineClient<T>, ConnectError> {
-    let client = OnlineClient::<T>::from_rpc_client(reconnecting_rpc_client(url, chain).await?)
+) -> Result<(OnlineClient<T>, RpcClient, DriverTask), ConnectError> {
+    let client_error = |source| ConnectError::Client {
+        chain,
+        url: url.to_string(),
+        source,
+    };
+    let rpc = reconnecting_rpc_client(url, chain).await?;
+    let (backend, mut driver) = CombinedBackend::<T>::builder()
+        .build(rpc.clone())
         .await
-        .map_err(|source| ConnectError::Client {
-            chain,
-            url: url.to_string(),
-            source,
-        })?;
+        .map_err(|e| client_error(OnlineClientError::CannotBuildCombinedBackend(e)))?;
+    let task = DriverTask(Some(
+        tokio::spawn(async move {
+            while let Some(res) = driver.next().await {
+                if let Err(error) = res {
+                    tracing::debug!(chain, %error, "chain backend driver error");
+                }
+            }
+        })
+        .abort_handle(),
+    ));
+    let client = OnlineClient::<T>::from_backend(Arc::new(backend))
+        .await
+        .map_err(client_error)?;
     report_runtime_version(&client, chain, url, vendored_spec_version).await;
-    Ok(client)
+    Ok((client, rpc, task))
 }
 
 /// Log what the live runtime is at connect. Warn when it has
@@ -195,6 +252,47 @@ mod tests {
         .await??;
         assert_eq!(second, "pong");
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn failed_client_build_closes_its_connection() -> anyhow::Result<()> {
+        let server = ServerBuilder::default()
+            .max_connections(1)
+            .build(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0))
+            .await?;
+        let url = format!("ws://{}", server.local_addr()?);
+        let mut module = RpcModule::new(());
+        module.register_method(
+            "rpc_methods",
+            |_, _, _| serde_json::json!({ "methods": ["chainHead_v1_follow"] }),
+        )?;
+        module.register_subscription(
+            "chainHead_v1_follow",
+            "chainHead_v1_followEvent",
+            "chainHead_v1_unfollow",
+            |_, pending, _, _| async move {
+                if let Ok(sink) = pending.accept().await {
+                    sink.closed().await;
+                }
+            },
+        )?;
+        let _handle = server.start(module);
+
+        for attempt in 0..3 {
+            let outcome = tokio::time::timeout(
+                Duration::from_secs(5),
+                connect_as::<PeopleConfig>(&url, "test chain", None),
+            )
+            .await
+            .with_context(|| {
+                format!("dial {attempt} never got a connection: the earlier one leaked")
+            })?;
+            assert!(
+                matches!(outcome, Err(ConnectError::Client { .. })),
+                "dial {attempt} should reach the server and fail building the client",
+            );
+        }
         Ok(())
     }
 

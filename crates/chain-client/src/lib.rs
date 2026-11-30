@@ -9,7 +9,8 @@ pub mod storage;
 
 pub use batch::{batch_item_results, settle_batch_size};
 pub use connect::{
-    connect, connect_asset_hub, connect_asset_hub_with_rpc, connect_with_rpc, ConnectError,
+    connect, connect_asset_hub, connect_asset_hub_with_rpc, connect_with_rpc, BackendDriver,
+    ConnectError, Connection,
 };
 pub use sign::create_signed_v4;
 pub use signer::WriterSigner;

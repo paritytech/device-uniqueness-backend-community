@@ -825,6 +825,7 @@ dependencies = [
  "jsonrpsee-core 0.24.11",
  "jsonrpsee-server",
  "schnorrkel",
+ "serde_json",
  "subxt",
  "subxt-rpcs",
  "subxt-signer",
