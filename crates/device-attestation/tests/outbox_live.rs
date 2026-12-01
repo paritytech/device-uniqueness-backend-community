@@ -564,6 +564,44 @@ async fn oldest_age_measures_time_in_status_not_row_age() {
 
 #[tokio::test]
 #[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
+async fn dotns_signature_age_measures_from_the_client_signature_not_the_row() {
+    let pool = test_pool().await;
+    let base = format!("outboxsigage{}", std::process::id());
+    let id = outbox::insert(&pool, &reservation(&base, "33"))
+        .await
+        .expect("insert");
+
+    // Signed a year ago, but the row was touched just now (as a deferral
+    // would): the window runs from the signature.
+    sqlx::query(
+        "UPDATE username_reservations SET dotns_status = 'PENDING', \
+             dotns_signed_at = extract(epoch from now())::bigint - 31536000, \
+             updated_at = now() WHERE id = $1",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .expect("sign a year ago");
+
+    let depths = outbox::dotns_depth_by_status(&pool).await.expect("depths");
+    let (_, pending) = depths
+        .iter()
+        .find(|(s, _)| s.as_str() == "PENDING")
+        .expect("pending entry");
+    let signature_age = pending
+        .oldest_signature_age_secs
+        .expect("a signed row has a signature age");
+    assert!(
+        signature_age >= 31_536_000.0 - 60.0,
+        "signature age must come from dotns_signed_at; got {signature_age}s"
+    );
+    assert!(pending.oldest_age_secs.is_some());
+
+    cleanup(&pool, &base, "unused").await;
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
 async fn a_whole_batch_retry_gives_back_the_attempt_it_did_not_spend() {
     let pool = test_pool().await;
     let base = format!("outboxbatch{}", std::process::id());

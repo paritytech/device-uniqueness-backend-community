@@ -22,6 +22,12 @@ pub(super) trait Link {
     /// the runtime can upgrade while the lane is connected.
     async fn ctx(&self, chain: &Self::Chain) -> anyhow::Result<Self::Ctx>;
 
+    /// `ctx` failed with `reason`. A lane that parks on an unreadable runtime
+    /// at dial time parks here too, so a runtime that turns unreadable while
+    /// connected is not retried every pass behind a lane that still reads as
+    /// connected.
+    fn ctx_failed(&mut self, _reason: &str) {}
+
     /// The most calls the chain accepts in one of this lane's extrinsics, as
     /// `ctx` read it. `None` where only the configured maximum applies.
     fn batch_cap(_ctx: &Self::Ctx) -> Option<u16> {
@@ -123,12 +129,13 @@ impl DotnsLink {
     }
 }
 
-/// Dial Asset Hub and read the gateway limits once, so a runtime whose limits
-/// this backend cannot read parks the lane with that reason instead of failing
-/// every pass. The limits in force are read again on each pass.
+/// Dial Asset Hub and read the gateway limits and block weights once, so a
+/// runtime this backend cannot read parks the lane with that reason instead of
+/// failing every pass. Both are read again on each pass.
 async fn connect_asset_hub(url: &str) -> anyhow::Result<(AssetHub, GatewayLimits)> {
     let client = AssetHub::connect(url).await?;
     let limits = client.gateway_limits().await?;
+    client.max_extrinsic_weight().await?;
     Ok((client, limits))
 }
 
@@ -192,9 +199,11 @@ impl Link for DotnsLink {
     }
 
     async fn ctx(&self, chain: &AssetHub) -> anyhow::Result<Window> {
+        // One block for the whole context, so a runtime upgrade enacted
+        // mid-read cannot mix two runtimes' limits, weights and signature form.
         let at = chain.online().at_current_block().await?;
-        let limits = chain.gateway_limits().await?;
-        let max_extrinsic = chain.max_extrinsic_weight().await?;
+        let limits = AssetHub::gateway_limits_at(&at).await?;
+        let max_extrinsic = AssetHub::max_extrinsic_weight_at(&at)?;
         let batch_cap = reserve_name_batch_cap(max_extrinsic, limits.contract_call_weight);
         record_limits(&limits, batch_cap);
         Ok(Window {
@@ -207,6 +216,20 @@ impl Link for DotnsLink {
 
     fn batch_cap(ctx: &Window) -> Option<u16> {
         Some(ctx.batch_cap)
+    }
+
+    fn ctx_failed(&mut self, reason: &str) {
+        let now = Instant::now();
+        self.connected = None;
+        if self.record_dial_failure(reason.to_string(), now) {
+            tracing::warn!(
+                asset_hub_rpc = %self.rpc_url,
+                error = %reason,
+                retry_secs = DOTNS_RECONNECT_INTERVAL.as_secs(),
+                "dotns lane parked: its runtime context is unreadable; People registration is unaffected"
+            );
+        }
+        metrics::gauge!("dub_dotns_lane_connected").set(0.0);
     }
 }
 
@@ -246,5 +269,20 @@ mod tests {
         assert!(lane.record_dial_failure("reserve_name shape mismatch".to_string(), t2));
         let t3 = t2 + DOTNS_RECONNECT_INTERVAL;
         assert!(lane.record_dial_failure("unreachable".to_string(), t3));
+    }
+
+    #[test]
+    fn an_unreadable_context_parks_a_connected_lane() {
+        let mut lane = DotnsLink::new("wss://example.invalid".to_string(), [0u8; 32]);
+
+        lane.ctx_failed("decoding DotnsGateway::Limits");
+
+        assert!(lane.connected.is_none());
+        let retry_at = lane.retry_at.expect("a parked lane has a redial time");
+        assert_eq!(
+            lane.dial_state(retry_at - Duration::from_secs(1)),
+            DotnsDial::Skip
+        );
+        assert_eq!(lane.dial_state(retry_at), DotnsDial::Dial);
     }
 }

@@ -323,6 +323,7 @@ impl<L: Lane> Drain<L> {
             Ok(ctx) => ctx,
             Err(e) => {
                 let reason = format!("lane context read failed: {e:#}");
+                self.link.ctx_failed(&reason);
                 self.retry_batch(cx, due, &reason, false).await?;
                 return Ok(true);
             }

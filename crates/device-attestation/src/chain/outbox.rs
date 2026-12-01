@@ -110,7 +110,12 @@ impl DotnsStatus {
 #[derive(Debug, Clone, Copy)]
 pub struct StatusDepth {
     pub depth: i64,
+    /// How long the status's oldest row has been in it, from `updated_at`.
     pub oldest_age_secs: Option<f64>,
+    /// How old the oldest client reservation signature in the status is, from
+    /// `dotns_signed_at`: what the gateway's validity window is measured from.
+    /// Only the dotNS depths carry it.
+    pub oldest_signature_age_secs: Option<f64>,
 }
 
 pub async fn depth_by_status(pool: &PgPool) -> Result<Vec<(Status, StatusDepth)>, sqlx::Error> {
@@ -130,6 +135,7 @@ pub async fn depth_by_status(pool: &PgPool) -> Result<Vec<(Status, StatusDepth)>
             StatusDepth {
                 depth: row.try_get("depth")?,
                 oldest_age_secs: row.try_get("oldest_age_secs")?,
+                oldest_signature_age_secs: None,
             },
         );
     }
@@ -139,6 +145,7 @@ pub async fn depth_by_status(pool: &PgPool) -> Result<Vec<(Status, StatusDepth)>
             let depth = observed.remove(status.as_str()).unwrap_or(StatusDepth {
                 depth: 0,
                 oldest_age_secs: None,
+                oldest_signature_age_secs: None,
             });
             (status, depth)
         })
@@ -473,7 +480,9 @@ pub async fn dotns_depth_by_status(
 ) -> Result<Vec<(DotnsStatus, StatusDepth)>, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT dotns_status, count(*) AS depth, \
-                extract(epoch from now() - min(updated_at))::float8 AS oldest_age_secs \
+                extract(epoch from now() - min(updated_at))::float8 AS oldest_age_secs, \
+                extract(epoch from now())::float8 - min(dotns_signed_at)::float8 \
+                    AS oldest_signature_age_secs \
          FROM username_reservations WHERE dotns_status IS NOT NULL GROUP BY dotns_status",
     )
     .fetch_all(pool)
@@ -487,6 +496,7 @@ pub async fn dotns_depth_by_status(
             StatusDepth {
                 depth: row.try_get("depth")?,
                 oldest_age_secs: row.try_get("oldest_age_secs")?,
+                oldest_signature_age_secs: row.try_get("oldest_signature_age_secs")?,
             },
         );
     }
@@ -496,6 +506,7 @@ pub async fn dotns_depth_by_status(
             let depth = observed.remove(status.as_str()).unwrap_or(StatusDepth {
                 depth: 0,
                 oldest_age_secs: None,
+                oldest_signature_age_secs: None,
             });
             (status, depth)
         })
@@ -761,6 +772,7 @@ mod tests {
         StatusDepth {
             depth: rows,
             oldest_age_secs: None,
+            oldest_signature_age_secs: None,
         }
     }
 

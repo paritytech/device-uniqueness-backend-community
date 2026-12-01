@@ -69,6 +69,8 @@ pub(super) async fn record_outbox_gauges(pool: &PgPool) -> Result<(), sqlx::Erro
         metrics::gauge!("dub_dotns_outbox_depth", "status" => status).set(depth.depth as f64);
         metrics::gauge!("dub_dotns_outbox_oldest_age_seconds", "status" => status)
             .set(depth.oldest_age_secs.unwrap_or(0.0));
+        metrics::gauge!("dub_dotns_outbox_oldest_signature_age_seconds", "status" => status)
+            .set(depth.oldest_signature_age_secs.unwrap_or(0.0));
     }
     Ok(())
 }

@@ -688,10 +688,13 @@ before clients have to re-register. The repo ships no alert rules; these are the
 expressions to wire into yours:
 
 ```promql
-# The oldest unsent row has used half its window. The age is measured from the
-# row's last update, so it understates how old the client's signature is.
-max(dub_dotns_outbox_oldest_age_seconds{status=~"PENDING|RETRY_AFTER"})
-  > 0.5 * dub_dotns_signature_validity_seconds
+# The oldest unsent row's client signature has used half its window. The
+# signature age is measured from the client's signedAt, which is what the
+# window runs from; `dub_dotns_outbox_oldest_age_seconds` is time in status and
+# resets on every deferral. `scalar()` drops the validity gauge's labels so the
+# two sides compare.
+max(dub_dotns_outbox_oldest_signature_age_seconds{status=~"PENDING|RETRY_AFTER"})
+  > 0.5 * scalar(max(dub_dotns_signature_validity_seconds))
 
 # Rows are expiring.
 delta(dub_dotns_outbox_depth{status="EXPIRED"}[1h]) > 0
@@ -699,7 +702,11 @@ delta(dub_dotns_outbox_depth{status="EXPIRED"}[1h]) > 0
 
 `dub_dotns_signature_validity_seconds`, `dub_dotns_future_skew_seconds` and
 `dub_dotns_batch_cap` are read from the chain on every pass with rows due, so a
-`set_limits` call or a runtime upgrade shows on them without a restart.
+`set_limits` call or a runtime upgrade shows on them without a restart. The
+batch cap follows `MaxLimits`, not `set_limits`: `reserve_name` is charged the
+`MaxLimits` contract-call weight whatever the live limit, so only a runtime
+upgrade moves it. A lane that cannot read its runtime context on a pass parks
+(`dub_dotns_lane_connected` drops to `0`) and redials on its usual interval.
 
 **Before a runtime upgrade that changes the gateway limits** (such as
 individuality-community#253, which shortens the window to 24 h and leaves room

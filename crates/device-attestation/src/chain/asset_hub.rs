@@ -41,7 +41,51 @@ pub struct GatewayLimits {
     /// The signature freshness bounds `reserve_name` checks `signed_at` against.
     pub window: ValidityWindow,
     /// The contract-call weight each `reserve_name` is charged up front.
+    ///
+    /// On a runtime with `Limits` storage this is the `MaxLimits` bound, not
+    /// the live `Limits` value: `reserve_name`'s `#[pallet::weight]` adds
+    /// `T::MaxLimits::get().contract_call_weight`, and the live value only caps
+    /// the contract call itself. So `set_limits` does not move the batch cap.
     pub contract_call_weight: Weight,
+}
+
+/// Why the gateway limits or the block weights could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum LimitsError {
+    /// The runtime has no `DotnsGateway` pallet.
+    #[error("the runtime has no {PALLET} pallet")]
+    NoPallet,
+    /// The pallet keeps its limits in a shape this backend does not know.
+    #[error(
+        "{PALLET} has neither {LIMITS} storage with {MAX_LIMITS} nor the \
+         {MAX_VALIDITY_SECONDS}, {MAX_FUTURE_SKEW_SECONDS} and \
+         {MAX_CONTRACT_CALL_WEIGHT} constants; this backend does not know \
+         where this runtime keeps the gateway limits"
+    )]
+    UnknownShape,
+    /// A value is missing from, or malformed in, what the runtime declares.
+    #[error("{0}")]
+    Shape(&'static str),
+    /// A chain read or decode failed.
+    #[error("{what}")]
+    Read {
+        /// What was being read.
+        what: &'static str,
+        /// The underlying failure.
+        #[source]
+        source: Box<dyn std::error::Error + Send + Sync>,
+    },
+}
+
+impl LimitsError {
+    fn read<E: std::error::Error + Send + Sync + 'static>(
+        what: &'static str,
+    ) -> impl FnOnce(E) -> Self {
+        move |source| Self::Read {
+            what,
+            source: Box::new(source),
+        }
+    }
 }
 
 const LIMITS: &str = "Limits";
@@ -64,10 +108,10 @@ enum LimitsSource {
 }
 
 impl LimitsSource {
-    fn of(metadata: &subxt::Metadata) -> anyhow::Result<Self> {
+    fn of(metadata: &subxt::Metadata) -> Result<Self, LimitsError> {
         let pallet = metadata
             .pallet_by_name(PALLET)
-            .with_context(|| format!("the runtime has no {PALLET} pallet"))?;
+            .ok_or(LimitsError::NoPallet)?;
         let has_storage = pallet
             .storage()
             .and_then(|storage| storage.entry_by_name(LIMITS))
@@ -85,16 +129,11 @@ impl LimitsSource {
         )
     }
 
-    fn choose(storage: bool, constants: bool) -> anyhow::Result<Self> {
+    fn choose(storage: bool, constants: bool) -> Result<Self, LimitsError> {
         match (storage, constants) {
             (true, _) => Ok(Self::Storage),
             (false, true) => Ok(Self::Constants),
-            (false, false) => anyhow::bail!(
-                "{PALLET} has neither {LIMITS} storage with {MAX_LIMITS} nor the \
-                 {MAX_VALIDITY_SECONDS}, {MAX_FUTURE_SKEW_SECONDS} and \
-                 {MAX_CONTRACT_CALL_WEIGHT} constants; this backend does not know \
-                 where this runtime keeps the gateway limits"
-            ),
+            (false, false) => Err(LimitsError::UnknownShape),
         }
     }
 }
@@ -353,47 +392,67 @@ impl AssetHub {
     /// The gateway limits in force at the current block. Read per pass rather
     /// than once at connect: governance can change them and
     /// a runtime upgrade can move them from constants to storage.
-    pub async fn gateway_limits(&self) -> anyhow::Result<GatewayLimits> {
-        let at = self.client.at_current_block().await?;
+    pub async fn gateway_limits(&self) -> Result<GatewayLimits, LimitsError> {
+        let at = self
+            .client
+            .at_current_block()
+            .await
+            .map_err(LimitsError::read("resolving the current Asset Hub block"))?;
+        Self::gateway_limits_at(&at).await
+    }
+
+    /// The gateway limits in force at `at`, so one pass can read them and the
+    /// block weights from the same runtime.
+    pub(crate) async fn gateway_limits_at(at: &AssetHubAt) -> Result<GatewayLimits, LimitsError> {
         let source = LimitsSource::of(at.metadata_ref())?;
         let constants = at.constants();
         match source {
             LimitsSource::Storage => {
                 let limits: RawLimits = at
                     .storage()
-                    .entry(subxt::dynamic::storage::<(), RawLimits>(PALLET, LIMITS))?
+                    .entry(subxt::dynamic::storage::<(), RawLimits>(PALLET, LIMITS))
+                    .map_err(LimitsError::read("reading DotnsGateway::Limits"))?
                     .fetch(())
                     .await
-                    .context("reading DotnsGateway::Limits")?
+                    .map_err(LimitsError::read("reading DotnsGateway::Limits"))?
                     .decode()
-                    .context("decoding DotnsGateway::Limits")?;
+                    .map_err(LimitsError::read("decoding DotnsGateway::Limits"))?;
                 let max: RawLimits = constants
                     .entry(subxt::dynamic::constant::<RawLimits>(PALLET, MAX_LIMITS))
-                    .context("reading DotnsGateway::MaxLimits")?;
+                    .map_err(LimitsError::read("reading DotnsGateway::MaxLimits"))?;
                 Ok(GatewayLimits {
                     window: ValidityWindow {
                         max_validity_secs: limits.signature_validity_seconds,
                         max_future_skew_secs: limits.future_skew_seconds,
                     },
+                    // What `reserve_name`'s weight charges; see the field doc.
                     contract_call_weight: max.contract_call_weight.into(),
                 })
             }
             LimitsSource::Constants => {
-                let constant = |name: &'static str| {
+                let constant = |name: &'static str, what: &'static str| {
                     constants
                         .entry(subxt::dynamic::constant::<u64>(PALLET, name))
-                        .with_context(|| format!("reading DotnsGateway::{name}"))
+                        .map_err(LimitsError::read(what))
                 };
                 let weight: RawWeight = constants
                     .entry(subxt::dynamic::constant::<RawWeight>(
                         PALLET,
                         MAX_CONTRACT_CALL_WEIGHT,
                     ))
-                    .context("reading DotnsGateway::MaxContractCallWeight")?;
+                    .map_err(LimitsError::read(
+                        "reading DotnsGateway::MaxContractCallWeight",
+                    ))?;
                 Ok(GatewayLimits {
                     window: ValidityWindow {
-                        max_validity_secs: constant(MAX_VALIDITY_SECONDS)?,
-                        max_future_skew_secs: constant(MAX_FUTURE_SKEW_SECONDS)?,
+                        max_validity_secs: constant(
+                            MAX_VALIDITY_SECONDS,
+                            "reading DotnsGateway::MaxValiditySeconds",
+                        )?,
+                        max_future_skew_secs: constant(
+                            MAX_FUTURE_SKEW_SECONDS,
+                            "reading DotnsGateway::MaxFutureSkewSeconds",
+                        )?,
                     },
                     contract_call_weight: weight.into(),
                 })
@@ -403,33 +462,45 @@ impl AssetHub {
 
     /// The `(ref_time, proof_size)` weight one normal extrinsic may use:
     /// `System::BlockWeights.per_class.normal.max_extrinsic`.
-    pub async fn max_extrinsic_weight(&self) -> anyhow::Result<(u64, u64)> {
-        let at = self.client.at_current_block().await?;
+    pub async fn max_extrinsic_weight(&self) -> Result<Weight, LimitsError> {
+        let at = self
+            .client
+            .at_current_block()
+            .await
+            .map_err(LimitsError::read("resolving the current Asset Hub block"))?;
+        Self::max_extrinsic_weight_at(&at)
+    }
+
+    /// [`Self::max_extrinsic_weight`] at `at`.
+    pub(crate) fn max_extrinsic_weight_at(at: &AssetHubAt) -> Result<Weight, LimitsError> {
         let weights: Value = at
             .constants()
             .entry(subxt::dynamic::constant::<Value>("System", "BlockWeights"))
-            .context("reading System::BlockWeights")?;
+            .map_err(LimitsError::read("reading System::BlockWeights"))?;
         let max = weights
             .at("per_class")
             .and_then(|classes| classes.at("normal"))
             .and_then(|normal| normal.at("max_extrinsic"))
-            .context("BlockWeights has no per_class.normal.max_extrinsic")?;
+            .ok_or(LimitsError::Shape(
+                "BlockWeights has no per_class.normal.max_extrinsic",
+            ))?;
         let ValueDef::Variant(max) = &max.value else {
-            anyhow::bail!("max_extrinsic is not an Option");
+            return Err(LimitsError::Shape("max_extrinsic is not an Option"));
         };
-        let weight = max
-            .values
-            .values()
-            .next()
-            .context("normal extrinsics have no max_extrinsic")?;
-        let part = |name: &str| {
+        let weight = max.values.values().next().ok_or(LimitsError::Shape(
+            "normal extrinsics have no max_extrinsic",
+        ))?;
+        let part = |name: &str, missing: &'static str| {
             weight
                 .at(name)
                 .and_then(Value::as_u128)
                 .and_then(|part| u64::try_from(part).ok())
-                .with_context(|| format!("max_extrinsic has no {name}"))
+                .ok_or(LimitsError::Shape(missing))
         };
-        Ok((part("ref_time")?, part("proof_size")?))
+        Ok((
+            part("ref_time", "max_extrinsic has no ref_time")?,
+            part("proof_size", "max_extrinsic has no proof_size")?,
+        ))
     }
 
     pub async fn next_nonce(&self, account: &AccountId32) -> anyhow::Result<u64> {

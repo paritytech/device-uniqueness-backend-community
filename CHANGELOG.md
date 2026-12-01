@@ -33,11 +33,16 @@ plan that rotation with the app teams. Local checkouts run `just dev-secrets`.
   into a `Limits` storage value that governance changes with `set_limits`, and
   shortens the window from 3 days to 24 h. The writer picks storage or constants
   from the metadata, so it runs on both shapes, and re-reads them each pass, so
-  a `set_limits` call or a runtime upgrade applies without a restart. Releases
+  a `set_limits` call or a runtime upgrade applies without a restart (the batch
+  cap follows `MaxLimits`, which `reserve_name`'s weight charges, so only an
+  upgrade moves it). A lane whose runtime turns unreadable while connected now
+  parks and redials instead of failing every pass. Releases
   before this one cannot reconnect the dotNS lane once that runtime is enacted:
   **deploy this release first**, and drain the dotNS backlog so no row waits out
   the shorter window. New gauges: `dub_dotns_signature_validity_seconds`,
-  `dub_dotns_future_skew_seconds`, `dub_dotns_batch_cap`.
+  `dub_dotns_future_skew_seconds`, `dub_dotns_batch_cap`, and
+  `dub_dotns_outbox_oldest_signature_age_seconds{status}` (age of the oldest
+  client signature, which the window runs from).
 - **The dotNS batch size follows the chain.** Each pass caps the lane at how
   many `reserve_name` calls fit in one extrinsic: 3 against today's runtimes, 1
   after #253, which charges each call 4 MiB of proof up front.
