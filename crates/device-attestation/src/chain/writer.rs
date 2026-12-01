@@ -98,7 +98,7 @@ pub struct WriterConfig {
     pub dotns_batch_size: u16,
     /// Most dotNS transactions pending inclusion at once
     /// (`CHAIN_WRITER_DOTNS_IN_FLIGHT`). 1 keeps the lane's sequential pass
-    /// structure; see `docs/pipelined-dotns-lane.md`.
+    /// structure; see `chain::writer::pipeline`.
     pub dotns_in_flight: u16,
     /// Per-submit finalization timeout.
     pub finalize_timeout: Duration,

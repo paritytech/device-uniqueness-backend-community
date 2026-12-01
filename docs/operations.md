@@ -782,8 +782,7 @@ signer cannot pay the deposit.
 ### The pipelined dotNS lane
 
 The dotNS lane keeps up to `CHAIN_WRITER_DOTNS_IN_FLIGHT` Asset Hub
-transactions waiting for inclusion and follows each to finality
-(`docs/pipelined-dotns-lane.md`). A row whose transaction ended without a
+transactions waiting for inclusion and follows each to finality. A row whose transaction ended without a
 verdict stays `SUBMITTING`; the sweep settles it from chain evidence, so
 `SUBMITTING` rows that outlive a transaction's ~2 min mortality are normal while
 the sweep works and are never resent blindly.

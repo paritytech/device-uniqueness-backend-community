@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! The pipelined dotNS lane (`docs/pipelined-dotns-lane.md`).
+//! The pipelined dotNS lane.
 //!
 //! Up to `window` Asset Hub transactions wait for inclusion at once, on
 //! consecutive nonces of the one signer; each is followed by a watch until it
@@ -22,7 +22,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use super::dotns::{mark, sign, Dotns, Signed, DOTNS_TX_MORTALITY_BLOCKS};
-use super::engine::{shrinks_batch, Cx, Drain, FINALIZE_TIMEOUT};
+use super::engine::{is_pool_refusal, shrinks_batch, Cx, Drain, FINALIZE_TIMEOUT};
 use super::error::{Op, WriterError};
 use super::events::{verdict, Verdict};
 use super::lane::{Defer, Lane as _, Outcome};
@@ -286,10 +286,23 @@ enum FirstStatus {
     Unknown(String),
 }
 
+impl FirstStatus {
+    /// A submission that errored instead of answering with a status. The
+    /// legacy RPC reports a pool refusal this way, so it is told apart from a
+    /// transport failure, which leaves the transaction's fate unknown.
+    fn from_error(message: String) -> Self {
+        if is_pool_refusal(&message) {
+            FirstStatus::Refused(message)
+        } else {
+            FirstStatus::Unknown(message)
+        }
+    }
+}
+
 async fn first_status(signed: Signed) -> FirstStatus {
     let mut progress = match signed.submit_and_watch().await {
         Ok(progress) => progress,
-        Err(e) => return FirstStatus::Unknown(e.to_string()),
+        Err(e) => return FirstStatus::from_error(e.to_string()),
     };
     match tokio::time::timeout(FIRST_STATUS, progress.next()).await {
         Err(_) => FirstStatus::Unknown(format!(
@@ -297,7 +310,7 @@ async fn first_status(signed: Signed) -> FirstStatus {
             FIRST_STATUS.as_secs()
         )),
         Ok(None) => FirstStatus::Unknown("status stream ended before the first status".into()),
-        Ok(Some(Err(e))) => FirstStatus::Unknown(e.to_string()),
+        Ok(Some(Err(e))) => FirstStatus::from_error(e.to_string()),
         Ok(Some(Ok(status))) => match status {
             TransactionStatus::Invalid { message } => FirstStatus::Refused(message),
             TransactionStatus::Error { message } | TransactionStatus::Dropped { message } => {
@@ -846,14 +859,44 @@ async fn settle_group(
                     }
                 };
                 let events = at.events().from_bytes(bytes);
-                let mine: Vec<_> = events
-                    .iter()
-                    .filter(|event| {
-                        event
-                            .as_ref()
-                            .map_or(true, |event| event.phase() == Phase::ApplyExtrinsic(index))
-                    })
-                    .collect();
+                // Only this extrinsic's events decide its verdict. An event
+                // that does not decode ends the iteration, so it can belong to
+                // any extrinsic: it counts against ours only when it came
+                // before our closing `ExtrinsicSuccess`/`ExtrinsicFailed`,
+                // and then the verdict is unreadable, not a failure.
+                let mut mine = Vec::new();
+                let mut closed = false;
+                let mut undecodable = None;
+                for event in events.iter() {
+                    match event {
+                        Ok(event) if event.phase() == Phase::ApplyExtrinsic(index) => {
+                            closed = event.pallet_name() == "System"
+                                && matches!(
+                                    event.event_name(),
+                                    "ExtrinsicSuccess" | "ExtrinsicFailed"
+                                );
+                            mine.push(Ok(event));
+                            if closed {
+                                break;
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            undecodable = Some(e);
+                            break;
+                        }
+                    }
+                }
+                if let (false, Some(e)) = (closed, undecodable) {
+                    tracing::warn!(tx = ?hash, error = %e, "dotns sweep: events undecodable before the transaction's own closed");
+                    for (r, _) in rows {
+                        drain
+                            .record(cx, r, Outcome::Retry("included, verdict unreadable"))
+                            .await?;
+                    }
+                    released("verdict_unreadable");
+                    return Ok(());
+                }
                 let verdict = verdict(mine.into_iter(), &at.metadata(), single);
                 released("verdict");
                 if single {
@@ -1019,6 +1062,10 @@ async fn release_legacy(
     }
     let until = OffsetDateTime::now_utc() + UNLANDED_BACKOFF;
     for row in rows {
+        // Its attempt as it was before its broadcast counted one: a
+        // transaction that never landed is not charged to the row.
+        let mut reservation = row.reservation.clone();
+        reservation.dotns_attempt = reservation.dotns_attempt.saturating_sub(1);
         drain.fence = row.tx_hash.clone();
         let outcome = if owned.contains(&row.reservation.id) {
             Outcome::Observed
@@ -1029,7 +1076,7 @@ async fn release_legacy(
                 cause: Defer::Unlanded,
             }
         };
-        let done = drain.record(cx, &row.reservation, outcome).await;
+        let done = drain.record(cx, &reservation, outcome).await;
         drain.fence = None;
         done?;
         released("legacy");

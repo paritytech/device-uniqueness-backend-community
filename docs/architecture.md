@@ -434,11 +434,11 @@ Operational invariants an agent must respect when touching the code.
   a restart. A sweep then reads, at the finalized block, the signer's nonce and the row's owner;
   once the nonce has passed the row's or its mortality has run out, it looks for the transaction's
   hash in the finalized bodies of its mortality window. Found → its real verdict from that block's
-  events (or one attempt, if the node pruned the state). Not found, with every body read → it never
-  landed, re-queued without an attempt. An unreadable body → the row waits. The decision uses blocks
+  events (or one attempt, if the node pruned the state or its events do not decode). Not found,
+  with every body read → it never landed, re-queued without an attempt. An unreadable body → the row waits. The decision uses blocks
   and nonces, never time, and replaces the restart reconcile for this lane. Every write from a
   watch or the sweep is fenced on `dotns_tx_hash`, so a late result never overwrites a row that has
-  moved on. Design and its review: `docs/pipelined-dotns-lane.md`.
+  moved on.
 - **The dotNS gateway lane is a second state machine on the same row.** Usernames
   live in two independent stores with no bridge between them. People
   `Resources::UsernameOwnerOf` is written by `PeopleLite.attest`. The Asset Hub dotNS contracts

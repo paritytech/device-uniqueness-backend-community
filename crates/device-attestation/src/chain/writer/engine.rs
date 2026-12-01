@@ -905,6 +905,42 @@ pub(super) fn shrinks_batch(reason: &str) -> bool {
     reason.contains(EXHAUSTS_RESOURCES) || !is_signer_contention(reason)
 }
 
+/// Pool answers that reject a transaction at validation, so it was never
+/// imported and can never land. On the legacy RPC these arrive as the error of
+/// the submission itself (`1010: Invalid Transaction: …`, `1014: Priority is too
+/// low`) rather than as an `Invalid` status, and must be told apart from
+/// transport failures, after which the transaction may well be in a pool.
+///
+/// `already imported` is deliberately absent: it says an identical transaction
+/// *is* in the pool and may still land.
+const POOL_REFUSALS: &[&str] = &[
+    // Legacy RPC error 1010 and subxt's rendering of an invalid verdict; both
+    // carry the `InvalidTransaction` reason (fees, stale nonce, bad proof,
+    // ancient birth block, exhausted resources, …).
+    "invalid transaction",
+    "transaction is not valid",
+    UNFUNDED_SIGNER,
+    STALE_NONCE,
+    "Transaction has a bad signature",
+    "Transaction has an ancient birth block",
+    EXHAUSTS_RESOURCES,
+    // Legacy RPC error 1014: a transaction of ours already holds this nonce
+    // and this one, tying on priority, was not imported.
+    "Priority is too low",
+    "priority of the transaction is too low",
+    "too low priority",
+];
+
+/// Whether a submission error is the pool refusing the transaction, as opposed
+/// to an answer that leaves its fate unknown. See [`POOL_REFUSALS`].
+pub(super) fn is_pool_refusal(reason: &str) -> bool {
+    let lowered = reason.to_lowercase();
+    !lowered.contains("already imported")
+        && POOL_REFUSALS
+            .iter()
+            .any(|refusal| lowered.contains(&refusal.to_lowercase()))
+}
+
 /// Whether a failed submission lost its connection to the node rather than
 /// getting an answer from it.
 fn is_transport_failure(e: &anyhow::Error) -> bool {
@@ -1054,6 +1090,28 @@ mod tests {
     const UNFUNDED_ERROR: &str = "max attempts reached: Error during transaction progress: \
          The transaction is not valid: Invalid transaction: Inability to pay some fees \
          (e.g. account balance too low)";
+
+    #[test]
+    fn pool_refusals_are_told_apart_from_an_unknown_fate() {
+        for refused in [
+            "Rpc error: RPC error: User error: Invalid Transaction (1010): \
+             Inability to pay some fees (e.g. account balance too low)",
+            UNFUNDED_ERROR,
+            "Invalid Transaction (1010): Transaction is outdated",
+            "Invalid Transaction (1010): Transaction has a bad signature",
+            "Priority is too low: (5 vs 5) (1014)",
+        ] {
+            assert!(is_pool_refusal(refused), "{refused}");
+        }
+        for unknown in [
+            "Transaction Already Imported (1013)",
+            "the connection was lost",
+            "chainHead_follow emitted 'stop' event during transaction submission",
+            "Rpc error: request timed out",
+        ] {
+            assert!(!is_pool_refusal(unknown), "{unknown}");
+        }
+    }
 
     #[test]
     fn an_unrecognised_failure_retries_then_fails_without_becoming_assigned() {

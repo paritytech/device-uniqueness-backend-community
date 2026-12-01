@@ -633,8 +633,13 @@ fn events_key() -> Vec<u8> {
 /// answers a read at a pruned block with `UnknownBlock("State already discarded
 /// for 0x…")`, wrapped by the RPC layer, so the phrase is searched for anywhere
 /// in the message.
+///
+/// A bare `UnknownBlock` is not enough: a node that is behind, or another node
+/// behind the same load balancer, answers that for a block it has not imported
+/// yet, and a later read succeeds. Reading that as pruned would re-queue a
+/// transaction the sweep just found in a finalized block.
 fn is_pruned_state(message: &str) -> bool {
-    message.contains("State already discarded") || message.contains("UnknownBlock")
+    message.contains("State already discarded")
 }
 
 /// The discriminators at the positions of `present`, which index keys built
@@ -658,6 +663,18 @@ mod tests {
     /// `System::BlockWeights.per_class.normal.max_extrinsic` on next-asset-hub-paseo
     /// 3004000 and 3006000.
     const MAX_EXTRINSIC: Weight = (1_599_875_000_000, 8_388_608);
+
+    #[test]
+    fn only_discarded_state_reads_as_pruned() {
+        assert!(is_pruned_state(
+            "RPC error: UnknownBlock: State already discarded for 0x1234"
+        ));
+        // A node that has not imported the block yet: transient, not pruned.
+        assert!(!is_pruned_state(
+            "RPC error: UnknownBlock: Header was not found in the database: 0x1234"
+        ));
+        assert!(!is_pruned_state("connection reset"));
+    }
 
     #[test]
     fn three_reservations_fit_before_the_gateway_limits_moved_and_one_after() {

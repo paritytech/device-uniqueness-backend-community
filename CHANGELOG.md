@@ -74,7 +74,7 @@ plan that rotation with the app teams. Local checkouts run `just dev-secrets`.
   `dub_dotns_inclusion_seconds`, `dub_dotns_finality_seconds`,
   `dub_dotns_breaker_open`, `dub_dotns_sweep_unreadable_total`,
   `dub_dotns_released_total`, `dub_dotns_nonce_resync_total`,
-  `dub_dotns_fenced_skip_total`. Design: `docs/pipelined-dotns-lane.md`.
+  `dub_dotns_fenced_skip_total`.
 - **Vendored `testnet` metadata refreshed to v0.3.6.** `testnet` now builds
   against `next-people-paseo` / `next-asset-hub-paseo` `3006000`
   (individuality v0.3.6). No transaction-extension changes. `3005000` stays in
