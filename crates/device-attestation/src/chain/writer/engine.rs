@@ -977,7 +977,14 @@ mod tests {
         assert_eq!(
             classify_submit_failure(reason, None, candidate, 1, 3),
             SubmitFailureAction::Retry
-        );claimed
+        );
+        assert_eq!(
+            classify_submit_failure(reason, None, candidate, 3, 3),
+            SubmitFailureAction::Fail
+        );
+    }
+
+    #[test]
     fn a_rejected_payload_fails_on_the_first_pass() {
         // Garbage that passes intake's shape checks. Every resubmission would
         // get the same verdict and pay another fee.
