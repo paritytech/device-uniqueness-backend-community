@@ -3190,6 +3190,7 @@ dependencies = [
  "anyhow",
  "axum",
  "base64",
+ "chain-types",
  "ed25519-dalek",
  "http-common",
  "jsonwebtoken",

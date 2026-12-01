@@ -265,7 +265,12 @@ async fn version_route_response() {
         .unwrap();
     assert_eq!(res.status(), 200);
     let body: Value = res.json().await.unwrap();
-    assert_eq!(body["version"], env!("CARGO_PKG_VERSION"));
-    assert!(body.get("commit").is_some());
-    assert!(body["network"].is_string());
+    assert_eq!(
+        body,
+        json!({
+            "version": env!("CARGO_PKG_VERSION"),
+            "commit": option_env!("DUB_GIT_COMMIT").filter(|commit| !commit.is_empty()),
+            "network": chain_types::NETWORK,
+        })
+    );
 }
