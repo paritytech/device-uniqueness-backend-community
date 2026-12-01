@@ -29,6 +29,7 @@ pub(super) fn ctx(attester: [u8; 32]) -> Window {
         window: BOUNDS,
         attester,
         signature_form: AccountSignatureForm::Plain,
+        batch_cap: 3,
     }
 }
 

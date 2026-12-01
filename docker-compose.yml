@@ -120,7 +120,7 @@ services:
       # attested on another — a global claim, and unrecoverable, because only
       # the client can re-sign. Set both in the same .env.
       DOTNS_INTAKE_FRESHNESS_MAX_AGE_SECS: ${DOTNS_INTAKE_FRESHNESS_MAX_AGE_SECS:-600}
-      # Matches the gateway pallet's MaxFutureSkewSeconds; see .env.example.
+      # Matches the gateway's default future skew; see .env.example.
       DOTNS_MAX_FUTURE_SKEW_SECS: ${DOTNS_MAX_FUTURE_SKEW_SECS:-30}
       # Prometheus exporter, scraped on the private metrics network only.
       METRICS_ENABLED: ${METRICS_ENABLED:-true}

@@ -3,10 +3,9 @@
 
 use std::time::{Duration, Instant};
 
-use anyhow::Context as _;
 use tokio::sync::watch;
 
-use crate::chain::asset_hub::{AssetHub, ValidityWindow};
+use crate::chain::asset_hub::{reserve_name_batch_cap, AssetHub, GatewayLimits, ValidityWindow};
 use crate::chain::attest::AttestShape;
 use crate::chain::people::PeopleChain;
 use crate::signature::{account_signature_form, AccountSignatureForm, DOTNS_PALLET, PEOPLE_PALLET};
@@ -22,6 +21,12 @@ pub(super) trait Link {
     /// The lane's context for one pass with rows due. Read per pass, because
     /// the runtime can upgrade while the lane is connected.
     async fn ctx(&self, chain: &Self::Chain) -> anyhow::Result<Self::Ctx>;
+
+    /// The most calls the chain accepts in one of this lane's extrinsics, as
+    /// `ctx` read it. `None` where only the configured maximum applies.
+    fn batch_cap(_ctx: &Self::Ctx) -> Option<u16> {
+        None
+    }
 }
 
 /// The People lane's link: the chain, and the attester authority
@@ -66,6 +71,8 @@ pub(super) struct Window {
     pub attester: [u8; 32],
     /// The form the Asset Hub runtime accepts for the reservation signature.
     pub signature_form: AccountSignatureForm,
+    /// How many `reserve_name` calls fit in one extrinsic at this pass.
+    pub batch_cap: u16,
 }
 
 const DOTNS_RECONNECT_INTERVAL: Duration = Duration::from_secs(30);
@@ -75,7 +82,7 @@ const DOTNS_RECONNECT_INTERVAL: Duration = Duration::from_secs(30);
 pub(super) struct DotnsLink {
     rpc_url: String,
     attester: [u8; 32],
-    connected: Option<(AssetHub, ValidityWindow)>,
+    connected: Option<AssetHub>,
     published: watch::Sender<Option<AssetHub>>,
     last_error: Option<String>,
     retry_at: Option<Instant>,
@@ -108,18 +115,21 @@ impl DotnsLink {
         is_new
     }
 
-    fn record_dial_success(&mut self, up: (AssetHub, ValidityWindow)) {
-        self.published.send_replace(Some(up.0.clone()));
-        self.connected = Some(up);
+    fn record_dial_success(&mut self, chain: AssetHub) {
+        self.published.send_replace(Some(chain.clone()));
+        self.connected = Some(chain);
         self.last_error = None;
         self.retry_at = None;
     }
 }
 
-async fn connect_asset_hub(url: &str) -> anyhow::Result<(AssetHub, ValidityWindow)> {
+/// Dial Asset Hub and read the gateway limits once, so a runtime whose limits
+/// this backend cannot read parks the lane with that reason instead of failing
+/// every pass. The limits in force are read again on each pass.
+async fn connect_asset_hub(url: &str) -> anyhow::Result<(AssetHub, GatewayLimits)> {
     let client = AssetHub::connect(url).await?;
-    let window = client.validity_window().await?;
-    Ok((client, window))
+    let limits = client.gateway_limits().await?;
+    Ok((client, limits))
 }
 
 impl DotnsLink {
@@ -149,21 +159,20 @@ impl Link for DotnsLink {
         let now = Instant::now();
         match self.dial_state(now) {
             DotnsDial::Skip => return None,
-            DotnsDial::Ready => return self.connected.as_ref().map(|(chain, _)| chain.clone()),
+            DotnsDial::Ready => return self.connected.clone(),
             DotnsDial::Dial => {}
         }
         let rpc_url = self.rpc_url.clone();
         match connect_asset_hub(&rpc_url).await {
-            Ok(up) => {
+            Ok((chain, limits)) => {
                 tracing::info!(
                     asset_hub_rpc = %rpc_url,
-                    max_validity_secs = up.1.max_validity_secs,
-                    max_future_skew_secs = up.1.max_future_skew_secs,
+                    max_validity_secs = limits.window.max_validity_secs,
+                    max_future_skew_secs = limits.window.max_future_skew_secs,
                     "dotns lane connected"
                 );
                 metrics::gauge!("dub_dotns_lane_connected").set(1.0);
-                let chain = up.0.clone();
-                self.record_dial_success(up);
+                self.record_dial_success(chain.clone());
                 Some(chain)
             }
             Err(e) => {
@@ -183,17 +192,31 @@ impl Link for DotnsLink {
     }
 
     async fn ctx(&self, chain: &AssetHub) -> anyhow::Result<Window> {
-        let (_, window) = self
-            .connected
-            .as_ref()
-            .context("dotns lane is not connected")?;
         let at = chain.online().at_current_block().await?;
+        let limits = chain.gateway_limits().await?;
+        let max_extrinsic = chain.max_extrinsic_weight().await?;
+        let batch_cap = reserve_name_batch_cap(max_extrinsic, limits.contract_call_weight);
+        record_limits(&limits, batch_cap);
         Ok(Window {
-            window: *window,
+            window: limits.window,
             attester: self.attester,
             signature_form: account_signature_form(at.metadata_ref(), DOTNS_PALLET),
+            batch_cap,
         })
     }
+
+    fn batch_cap(ctx: &Window) -> Option<u16> {
+        Some(ctx.batch_cap)
+    }
+}
+
+/// Export the limits a pass read, so an alert can compare the age of the
+/// oldest pending row with the signature window it has to land in.
+fn record_limits(limits: &GatewayLimits, batch_cap: u16) {
+    metrics::gauge!("dub_dotns_signature_validity_seconds")
+        .set(limits.window.max_validity_secs as f64);
+    metrics::gauge!("dub_dotns_future_skew_seconds").set(limits.window.max_future_skew_secs as f64);
+    metrics::gauge!("dub_dotns_batch_cap").set(f64::from(batch_cap));
 }
 
 #[cfg(test)]

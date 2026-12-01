@@ -322,15 +322,22 @@ Operational invariants an agent must respect when touching the code.
   backoff. Only per-item failures spend a row's attempt budget. Without this, eight flapping-RPC
   passes would send a whole claimed set to `FAILED_TERMINAL` for a fault no row caused.
 - **The batch-size ceiling is a maximum, not a fixed claim size, and each lane has its own.** Each lane holds an adaptive
-  size (AIMD, `chain_client::settle_batch_size`): halved on a whole-batch failure (floor 1), grown by
+  size (AIMD, `chain_client::settle_batch_size`): halved when a batch is refused as too big
+  (`Transaction would exhaust the block limits`) or fails for a reason the writer does not recognise
+  (floor 1), but not when the failure would repeat at any size — a read before submission, a nonce
+  held or already spent, a finalization timeout. It grows by
   one per successful submission, capped at the configured value and at one below the smallest size
   known to have failed — the lane re-probes that size only after a long clean run, so a chain that
   rejects every batch of two or more converges on 1 instead of alternating forever. The two lanes size independently,
   from separate ceilings — `CHAIN_WRITER_BATCH_SIZE` (People) and `CHAIN_WRITER_DOTNS_BATCH_SIZE` (dotNS) — because
   Asset Hub's weight budget and `reserve_name`'s cost are unrelated to People's: `reserve_name` dispatches through the
   DotNS contract on `pallet_revive` and declares enough weight that a handful of them in one `force_batch` exceeds what
-  fits in a block, so the dotNS ceiling defaults an order of magnitude lower. Published as
-  `dub_chain_batch_size{lane}`.
+  fits in a block, so the dotNS ceiling defaults an order of magnitude lower. The dotNS lane also
+  caps itself each pass at how many `reserve_name` calls fit in `max_extrinsic`, each charged the
+  gateway's contract-call weight (`MaxLimits.contract_call_weight`, or `MaxContractCallWeight` before
+  the limits moved to storage) plus a fixed margin for the pallet's benchmarked weight, which is not in
+  metadata. A runtime upgrade that shrinks that lowers the size on the next pass, before anything is
+  sent. Published as `dub_chain_batch_size{lane}` and `dub_dotns_batch_cap`.
 - **The registration queue is an outbox entry state, not a second pipeline.** With
   `QUEUE_ENABLED` (default off), `POST /api/v1/usernames` inserts claims as `QUEUED` rows with a
   `queue_group` (1–4) derived from the JWT subject's People Chain free balance (<10 DOT → 1,
@@ -430,9 +437,12 @@ Operational invariants an agent must respect when touching the code.
   attempted **only** for rows already `ASSIGNED` on People. `dotns_status` `NULL` means the
   request carried no `dotns` block *or* the row predates the lane. There is no backfill, so
   pre-existing rows are never submitted.
-- **The gateway lane's freshness bounds come from the chain, not from config.** `reserve_name`
-  enforces `MaxValiditySeconds`/`MaxFutureSkewSeconds` against the client's `signedAt`, and the
-  writer enforces **both** before spending an extrinsic — device-attestation-api's
+- **The gateway lane's freshness bounds come from the chain, not from config, and can change at
+  runtime.** `reserve_name` enforces a validity window and a future-skew bound against the client's
+  `signedAt`: the `DotnsGateway::Limits` storage value, which governance changes with `set_limits`
+  within the runtime's `MinLimits`/`MaxLimits`, or on a runtime from before individuality-community#253
+  the `MaxValiditySeconds`/`MaxFutureSkewSeconds` constants. The writer picks the source from what the
+  metadata declares, reads it on every pass, and enforces **both** bounds before spending an extrinsic — device-attestation-api's
   `DOTNS_MAX_FUTURE_SKEW_SECS` is a separate value on a separate process and cannot be the only
   guard. The backend **cannot re-sign**; only the client holds the candidate key. An aged-out row
   is `EXPIRED`: terminal, never retried. A future-dated one is *deferred* behind
@@ -442,7 +452,7 @@ Operational invariants an agent must respect when touching the code.
   no fee and says nothing about the row. It *parks* — re-queued at an unchanged attempt, never
   counted toward `CHAIN_WRITER_MAX_ATTEMPTS`, never terminal however long the outage runs. The
   budget exists to stop a bad row retrying forever; a funding gap is not a bad row, and burning
-  eight attempts in three minutes against a three-day signature would discard a claim only the
+  eight attempts in three minutes against a day-long signature would discard a claim only the
   client can re-sign. The mirror of that rule is the other direction: a rejection that cannot come
   out differently for the same call is terminal on the *first* pass rather than paying its fee
   eight times over. That covers **every dispatch error from the registration pallets**

@@ -588,12 +588,15 @@ sudo docker compose exec -T postgres psql -U device_attestation -d device_attest
 `CHAIN_WRITER_BATCH_SIZE` (default 25, the People lane) and
 `CHAIN_WRITER_DOTNS_BATCH_SIZE` (default 3, the dotNS lane) are *maxima*, one
 per lane. `dub_chain_batch_size{lane="people"|"dotns"}` is the size actually in use: it
-halves on every whole-batch failure (floor 1) and climbs back one per successful
+halves when a whole batch is refused as too big, or fails for a reason the writer does
+not recognise (floor 1), and climbs back one per successful
 submission, but never back into the smallest size it has seen fail — that one is
 retried only after 20 consecutive successful submissions. A chain that rejects
 *every* batch of two or more (a proxy whose `ProxyType` allows the inner call but
 not `Utility.force_batch` is the case to check first) therefore settles at a size
-of 1 rather than alternating 1 → 2 → fail and paying a fee on every other pass.
+of 1 rather than alternating 1 → 2 → fail and paying a fee on every other pass. A
+failure that would repeat at any size — a chain read before submission, a nonce held or
+already spent, a finalization timeout — backs the set off without shrinking the lane.
 
 - Size sitting well below the max, or pinned at 1 → the chain is rejecting whole
   batches. Look for `registration batch failed as a whole` in the logs; the line
@@ -602,15 +605,16 @@ of 1 rather than alternating 1 → 2 → fail and paying a fee on every other pa
   which the halving search resolves on its own within a few passes. If it settles
   much lower than its maximum, lower that lane's maximum to near it so a fresh
   writer does not re-run the search on every restart.
-- The dotNS lane's maximum is 3 for exactly that reason: `reserve_name`
-  dispatches through the DotNS contract on `pallet_revive`, and Asset Hub
-  refuses a `force_batch` of four or more at submission with `Transaction would
-  exhaust the block limits` — the declared weight of the single extrinsic does
-  not fit a block. That refusal is handled (the set is re-queued at an unchanged
-  `attempt` and the lane halves), so the only cost is a few minutes of delay per
-  burst; starting at 3 avoids paying it after every restart, wipe or queue
-  promotion. Raise it only against a runtime whose `reserve_name` got cheaper,
-  and watch `dub_chain_batch_failed_total{lane="dotns"}` when you do.
+- The dotNS lane sizes itself from the chain. Each `reserve_name` is charged
+  the gateway's contract-call weight up front (`MaxLimits.contract_call_weight`,
+  4 MiB of proof, from individuality-community#253 on; `MaxContractCallWeight`,
+  2 MiB, before), so only 1 fits in an extrinsic after #253 and 3 before. Each
+  pass reads that and caps the lane at it — `dub_dotns_batch_cap` — on top of
+  `CHAIN_WRITER_DOTNS_BATCH_SIZE`, so a runtime upgrade lowers the size before
+  anything is sent. A `Transaction would exhaust the block limits` refusal still
+  re-queues the set at an unchanged `attempt` and halves the lane. At 1 name per
+  transaction and one transaction in flight, the lane lands roughly one name per
+  block finality, about 60 an hour.
 - A whole-batch failure does **not** advance any row toward `FAILED_TERMINAL`:
   `attempt` is unchanged and the set is deferred on one shared backoff. Rows
   piling up in `RETRY_AFTER` with a low `attempt` is the batch failing, not the
@@ -649,10 +653,13 @@ sudo docker compose exec -T postgres psql -U device_attestation -d device_attest
 
 - `NULL` — the request carried no `dotns` block, or the row predates the lane.
   There is no backfill; those are never submitted.
-- `EXPIRED` — **not a bug to retry.** `reserve_name` enforces a 3-day window on
-  the client's `signedAt`, and the backend cannot re-sign: only the client holds
-  the candidate key. It means the row sat unsubmitted for days — writer down, or
-  parked in `QUEUED`. The client must re-register.
+- `EXPIRED` — **not a bug to retry.** `reserve_name` enforces a validity window
+  on the client's `signedAt` — `dub_dotns_signature_validity_seconds`, 24 h from
+  individuality-community#253 on (3 days before), and governance can lower it —
+  and the backend cannot re-sign: only the client holds the candidate key. It
+  means the row sat unsubmitted for the whole window — writer down, parked in
+  `QUEUED`, or a backlog deeper than the lane drains in time. The client must
+  re-register.
 - `FAILED_TERMINAL` — inspect `dotns_last_error`. Common causes: `dotns signature
   does not verify` (the client bound it to a different attester than
   `GET /api/v1/attester` returns), `lite label reserved by another account`, or a
@@ -664,8 +671,8 @@ sudo docker compose exec -T postgres psql -U device_attestation -d device_attest
   attempted. Nothing is wrong with the reservation; there is no username to
   attach a name to. Diagnose the People `last_error`.
 - `RETRY_AFTER` with a **future-dated** signature error is not a failure: the
-  client's `signedAt` is further ahead of the chain's clock than
-  `MaxFutureSkewSeconds` allows. It clears itself once `dotns_not_before` passes
+  client's `signedAt` is further ahead of the chain's clock than the gateway's
+  future-skew bound (`dub_dotns_future_skew_seconds`) allows. It clears itself once `dotns_not_before` passes
   and costs no attempt. A steady stream means client clock skew.
 
 Watch `dub_dotns_lane_connected` (`1` up, `0` parked, absent = disabled),
@@ -675,6 +682,30 @@ with rising `PENDING` depth is the expected shape while Asset Hub is down; a
 *connected* lane with rising `PENDING` depth is not. The Asset Hub allowance is a
 **second budget**, separate from People's — either hitting zero stops
 registration in its own half.
+
+Rows expire when the backlog outlasts the signature window, so alert on that
+before clients have to re-register. The repo ships no alert rules; these are the
+expressions to wire into yours:
+
+```promql
+# The oldest unsent row has used half its window. The age is measured from the
+# row's last update, so it understates how old the client's signature is.
+max(dub_dotns_outbox_oldest_age_seconds{status=~"PENDING|RETRY_AFTER"})
+  > 0.5 * dub_dotns_signature_validity_seconds
+
+# Rows are expiring.
+delta(dub_dotns_outbox_depth{status="EXPIRED"}[1h]) > 0
+```
+
+`dub_dotns_signature_validity_seconds`, `dub_dotns_future_skew_seconds` and
+`dub_dotns_batch_cap` are read from the chain on every pass with rows due, so a
+`set_limits` call or a runtime upgrade shows on them without a restart.
+
+**Before a runtime upgrade that changes the gateway limits** (such as
+individuality-community#253, which shortens the window to 24 h and leaves room
+for one name per transaction): deploy a writer that reads the new shape first —
+an older one cannot reconnect once the upgrade is enacted — and drain the dotNS
+backlog, `QUEUED` rows included, so nothing waits out the shorter window.
 
 `dub_account_free_balance_planck` carries `chain` on **every** series, People
 included. A selector written as `{role="signer"}` alone matches both chains —

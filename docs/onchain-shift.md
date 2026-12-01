@@ -174,8 +174,8 @@ matter.
    - Decide, per mismatched suffix, which name the user keeps. Recommended: keep
      the People name, since that's what users have seen and shared.
    - The attester can't simply replay `reserve_name` for old users: the candidate
-     signature must be fresh (`MaxValiditySeconds`,
-     `dotns-gateway/src/lib.rs:136-138`). Add a governance-only
+     signature must be fresh (`DotnsGateway::Limits.signature_validity_seconds`,
+     24 h at most; `MaxValiditySeconds` before individuality-community#253). Add a governance-only
      `force_reserve_name` to `dotns-gateway` that skips the candidate signature,
      and a governance-only lite-name revoke on `DotnsPopController` to release
      the Asset Hub suffix that loses. Feed both from the sync script's output and

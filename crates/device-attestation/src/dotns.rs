@@ -77,10 +77,12 @@ pub fn verify_reservation_signature(
 }
 
 /// Whether a reservation signature has aged out of the pallet's validity
-/// window (the negation of `now <= signed_at + MaxValiditySeconds`).
+/// window (the negation of `now <= signed_at + signature_validity_seconds`).
 ///
-/// `max_validity_secs` comes from the chain's constant, never configuration:
-/// the backend cannot re-sign, so a wrong value burns or discards extrinsics.
+/// `max_validity_secs` comes from the chain, never configuration: the
+/// `DotnsGateway::Limits` storage value, or the `MaxValiditySeconds` constant on
+/// a runtime from before the limits moved to storage. The backend cannot
+/// re-sign, so a wrong value burns or discards extrinsics.
 pub fn reservation_expired(signed_at: i64, max_validity_secs: u64, now: i64) -> bool {
     let deadline = signed_at.saturating_add_unsigned(max_validity_secs);
     now > deadline

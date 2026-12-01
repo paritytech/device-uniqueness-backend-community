@@ -243,7 +243,8 @@ impl Config {
                 "DOTNS_INTAKE_FRESHNESS_MAX_AGE_SECS",
                 "600",
             )?,
-            // 30s matches the gateway pallet's MaxFutureSkewSeconds
+            // 30s matches the gateway's default future skew, which governance
+            // can raise to 5 min with `set_limits`
             dotns_max_future_skew_secs: parse_var("DOTNS_MAX_FUTURE_SKEW_SECS", "30")?,
             apple_app_attest_app_ids,
             ios_package_names,

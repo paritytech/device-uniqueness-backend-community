@@ -31,7 +31,7 @@ use time::OffsetDateTime;
 use super::{
     error::{Op, WriterError},
     lane::{signer_defer, BatchLane, Defer, Gate, Lane, Outcome},
-    link::Link as _,
+    link::Link as ChainLink,
 };
 use crate::chain::registry::Claim;
 use crate::chain::{
@@ -323,10 +323,17 @@ impl<L: Lane> Drain<L> {
             Ok(ctx) => ctx,
             Err(e) => {
                 let reason = format!("lane context read failed: {e:#}");
-                self.retry_batch(cx, due, &reason).await?;
+                self.retry_batch(cx, due, &reason, false).await?;
                 return Ok(true);
             }
         };
+        // The set was claimed at the size in use before this pass read the
+        // chain's cap. Rows past the cap are only read, never touched, so they
+        // stay due for the next pass.
+        if let Some(cap) = <L::Link as ChainLink>::batch_cap(&ctx) {
+            self.batch.cap_at(cap);
+        }
+        let due = &due[..due.len().min(usize::from(self.batch.size))];
         let submittable = self.triage(cx, chain, ctx, due).await?;
         match submittable.len() {
             0 => {}
@@ -378,7 +385,7 @@ impl<L: Lane> Drain<L> {
         let owners = match chain.owners(&claims).await {
             Ok(owners) => owners,
             Err(e) => {
-                self.retry_batch(cx, &gated, &format!("owner read failed: {e}"))
+                self.retry_batch(cx, &gated, &format!("owner read failed: {e}"), false)
                     .await?;
                 return Ok(Vec::new());
             }
@@ -453,7 +460,7 @@ impl<L: Lane> Drain<L> {
             Ok(n) => n,
             Err(e) => {
                 return self
-                    .retry_batch(cx, rows, &format!("{}: {e}", L::NONCE_FETCH))
+                    .retry_batch(cx, rows, &format!("{}: {e}", L::NONCE_FETCH), false)
                     .await
             }
         };
@@ -467,7 +474,9 @@ impl<L: Lane> Drain<L> {
             Err(e) => {
                 // Reset the cached nonce; re-fetch on the next attempt.
                 self.nonce = None;
-                self.retry_batch(cx, rows, &e.to_string()).await
+                let reason = e.to_string();
+                let shrink = shrinks_batch(&reason);
+                self.retry_batch(cx, rows, &reason, shrink).await
             }
         }
     }
@@ -605,7 +614,8 @@ impl<L: Lane> Drain<L> {
     }
 
     /// Re-queue a whole batch **without** spending anyone's attempt, on one
-    /// shared backoff, and halve the lane's size.
+    /// shared backoff, halving the lane's size when `shrink` says the failure
+    /// was about size.
     ///
     /// The backoff is shared deliberately: a per-row `2^attempt` would put the
     /// entire set back into the very next pass simultaneously, which is the
@@ -615,8 +625,9 @@ impl<L: Lane> Drain<L> {
         cx: &Cx<'_>,
         rows: &[impl Row],
         reason: &str,
+        shrink: bool,
     ) -> Result<(), WriterError> {
-        let backoff = self.batch.failed();
+        let backoff = self.batch.failed(shrink);
         tracing::warn!(
             lane = L::NAME,
             batch = rows.len(),
@@ -847,6 +858,20 @@ pub(super) const STALE_NONCE_BACKOFF_SECS: i64 = 6;
 /// after the writer stopped watching is assigned rather than written off.
 const FINALIZE_TIMEOUT: &str = "finalization timed out";
 
+/// The pool's refusal of an extrinsic too heavy or too long for a block
+/// (`InvalidTransaction::ExhaustsResources`): the one whole-batch failure that
+/// is about the batch's size.
+const EXHAUSTS_RESOURCES: &str = "Transaction would exhaust the block limits";
+
+/// Whether a failed batch submission should halve the lane's size. Yes when the
+/// pool said the batch is too big. No when the signer's nonce is held or spent
+/// elsewhere, or finalization was only slow: those fail the same at any size.
+/// Anything else halves, as before, so an unrecognised size limit still
+/// resolves itself.
+fn shrinks_batch(reason: &str) -> bool {
+    reason.contains(EXHAUSTS_RESOURCES) || !is_signer_contention(reason)
+}
+
 fn is_signer_contention(reason: &str) -> bool {
     reason.contains(FINALIZE_TIMEOUT)
         || reason.contains(STALE_NONCE)
@@ -952,14 +977,7 @@ mod tests {
         assert_eq!(
             classify_submit_failure(reason, None, candidate, 1, 3),
             SubmitFailureAction::Retry
-        );
-        assert_eq!(
-            classify_submit_failure(reason, None, candidate, 3, 3),
-            SubmitFailureAction::Fail
-        );
-    }
-
-    #[test]
+        );claimed
     fn a_rejected_payload_fails_on_the_first_pass() {
         // Garbage that passes intake's shape checks. Every resubmission would
         // get the same verdict and pay another fee.
@@ -1212,6 +1230,21 @@ mod tests {
             SubmitFailureAction::Fail
         );
         assert!(!is_signer_contention("Resources::QueueFull"));
+    }
+
+    #[test]
+    fn only_a_size_related_batch_failure_shrinks_the_lane() {
+        assert!(shrinks_batch(
+            "Transaction is invalid: Invalid transaction: \
+             Transaction would exhaust the block limits"
+        ));
+        assert!(!shrinks_batch(&format!("tx error: {STALE_NONCE}")));
+        assert!(!shrinks_batch(FINALIZE_TIMEOUT));
+        assert!(!shrinks_batch("Priority is too low: (278 vs 278)"));
+        assert!(
+            shrinks_batch("an error nothing above recognises"),
+            "an unrecognised failure halves, so an unknown size limit still resolves"
+        );
     }
 
     #[test]

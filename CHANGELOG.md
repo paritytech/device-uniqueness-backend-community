@@ -27,6 +27,26 @@ plan that rotation with the app teams. Local checkouts run `just dev-secrets`.
 
 ### Changed
 
+- **The dotNS lane reads the gateway limits from wherever the runtime keeps
+  them, on every pass.** individuality-community#253 moves `DotnsGateway`'s
+  validity window, future-skew bound and contract-call weight from constants
+  into a `Limits` storage value that governance changes with `set_limits`, and
+  shortens the window from 3 days to 24 h. The writer picks storage or constants
+  from the metadata, so it runs on both shapes, and re-reads them each pass, so
+  a `set_limits` call or a runtime upgrade applies without a restart. Releases
+  before this one cannot reconnect the dotNS lane once that runtime is enacted:
+  **deploy this release first**, and drain the dotNS backlog so no row waits out
+  the shorter window. New gauges: `dub_dotns_signature_validity_seconds`,
+  `dub_dotns_future_skew_seconds`, `dub_dotns_batch_cap`.
+- **The dotNS batch size follows the chain.** Each pass caps the lane at how
+  many `reserve_name` calls fit in one extrinsic: 3 against today's runtimes, 1
+  after #253, which charges each call 4 MiB of proof up front.
+  `CHAIN_WRITER_DOTNS_BATCH_SIZE` remains an upper bound on top of that.
+- **A whole-batch failure shrinks the batch only when size could be the cause.**
+  Both lanes still halve on `Transaction would exhaust the block limits` and on
+  failures the writer does not recognise, but no longer on a failed read before
+  submission, a held or stale nonce, or a finalization timeout, which would fail
+  the same way at any size. Those still back off.
 - **Vendored `testnet` metadata refreshed to v0.3.6.** `testnet` now builds
   against `next-people-paseo` / `next-asset-hub-paseo` `3006000`
   (individuality v0.3.6). No transaction-extension changes. `3005000` stays in

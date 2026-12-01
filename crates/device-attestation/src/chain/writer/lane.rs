@@ -222,6 +222,9 @@ pub(super) struct BatchLane {
     pub(super) size: u16,
     /// The ceiling this lane's size climbs back to. Per-lane, like the size.
     max: u16,
+    /// The most calls the chain accepts in one extrinsic, as last read. Bounds
+    /// `max` from below; `None` where the lane reads no such cap.
+    chain_cap: Option<u16>,
     failures: u16,
     ceiling: Option<u16>,
     clean: u16,
@@ -234,6 +237,7 @@ impl BatchLane {
             lane,
             size: max,
             max,
+            chain_cap: None,
             failures: 0,
             ceiling: None,
             clean: 0,
@@ -242,8 +246,29 @@ impl BatchLane {
         lane
     }
 
+    /// The size this lane may use: the configured maximum, lowered to what the
+    /// chain accepts.
+    fn limit(&self) -> u16 {
+        self.chain_cap
+            .map_or(self.max, |cap| self.max.min(cap))
+            .max(1)
+    }
+
+    /// Apply the chain's cap as read this pass. Lowers the size at once when a
+    /// runtime upgrade shrank what fits, so a batch sized for the old runtime is
+    /// never sent to the new one. A raised cap is climbed back to by
+    /// [`Self::succeeded`], one step per clean submission.
+    pub(super) fn cap_at(&mut self, cap: u16) {
+        self.chain_cap = Some(cap.max(1));
+        let limit = self.limit();
+        if self.size > limit {
+            self.size = limit;
+            self.record_size();
+        }
+    }
+
     pub(super) fn succeeded(&mut self) {
-        let max = self.max;
+        let max = self.limit();
         self.failures = 0;
         self.clean = self.clean.saturating_add(1);
         if self.clean >= CEILING_PROBE_RUN {
@@ -258,12 +283,17 @@ impl BatchLane {
         self.record_size();
     }
 
-    pub(super) fn failed(&mut self) -> time::Duration {
-        let max = self.max;
-        let attempted = self.size;
-        self.size = settle_batch_size(self.size, max, false);
-        if self.size < attempted {
-            self.ceiling = Some(self.ceiling.map_or(attempted, |c| c.min(attempted)));
+    /// Count a whole-batch failure and return its backoff. `shrink` halves the
+    /// size and remembers the size that failed; pass it only when the failure
+    /// says something about size. A failed read or a nonce held by another
+    /// transaction would fail the same way at any size.
+    pub(super) fn failed(&mut self, shrink: bool) -> time::Duration {
+        if shrink {
+            let attempted = self.size;
+            self.size = settle_batch_size(self.size, self.limit(), false);
+            if self.size < attempted {
+                self.ceiling = Some(self.ceiling.map_or(attempted, |c| c.min(attempted)));
+            }
         }
         self.clean = 0;
         self.failures = self.failures.saturating_add(1);
@@ -311,22 +341,22 @@ mod tests {
         let mut lane = BatchLane::new("test", 25);
         assert_eq!(lane.size, 25);
 
-        assert_eq!(lane.failed(), time::Duration::seconds(2));
+        assert_eq!(lane.failed(true), time::Duration::seconds(2));
         assert_eq!(lane.size, 12);
-        assert_eq!(lane.failed(), time::Duration::seconds(4));
+        assert_eq!(lane.failed(true), time::Duration::seconds(4));
         assert_eq!(lane.size, 6);
 
         lane.succeeded();
         assert_eq!(lane.size, 7);
-        assert_eq!(lane.failed(), time::Duration::seconds(2));
+        assert_eq!(lane.failed(true), time::Duration::seconds(2));
 
         let mut floored = BatchLane::new("test", 25);
         for _ in 0..10 {
-            floored.failed();
+            floored.failed(true);
         }
         assert_eq!(floored.size, 1);
 
-        assert_eq!(floored.failed(), time::Duration::seconds(64));
+        assert_eq!(floored.failed(true), time::Duration::seconds(64));
     }
 
     #[test]
@@ -334,14 +364,14 @@ mod tests {
         let mut lane = BatchLane::new("test", 25);
 
         while lane.size > 1 {
-            lane.failed();
+            lane.failed(true);
         }
         assert_eq!(lane.size, 1);
         assert_eq!(lane.ceiling, Some(3));
 
         lane.succeeded();
         assert_eq!(lane.size, 2);
-        lane.failed();
+        lane.failed(true);
         assert_eq!(lane.size, 1);
         assert_eq!(
             lane.ceiling,
@@ -365,5 +395,50 @@ mod tests {
         }
         assert_eq!(healthy.size, 6);
         assert_eq!(healthy.ceiling, None);
+    }
+
+    #[test]
+    fn a_failure_unrelated_to_size_backs_off_without_shrinking() {
+        let mut lane = BatchLane::new("test", 3);
+
+        assert_eq!(lane.failed(false), time::Duration::seconds(2));
+        assert_eq!(lane.size, 3);
+        assert_eq!(lane.ceiling, None, "no size was shown to fail");
+        assert_eq!(
+            lane.failed(false),
+            time::Duration::seconds(4),
+            "the backoff still escalates"
+        );
+
+        assert_eq!(lane.failed(true), time::Duration::seconds(8));
+        assert_eq!(lane.size, 1);
+        assert_eq!(lane.ceiling, Some(3));
+    }
+
+    #[test]
+    fn the_chain_cap_lowers_the_size_at_once_and_is_climbed_back_after_it_rises() {
+        let mut lane = BatchLane::new("dotns", 3);
+
+        lane.cap_at(1);
+        assert_eq!(
+            lane.size, 1,
+            "a batch sized for the old runtime is not sent"
+        );
+        lane.succeeded();
+        assert_eq!(lane.size, 1, "never grows past the cap");
+
+        lane.cap_at(3);
+        assert_eq!(lane.size, 1, "a raised cap is climbed back to");
+        lane.succeeded();
+        assert_eq!(lane.size, 2);
+        lane.succeeded();
+        assert_eq!(lane.size, 3);
+
+        lane.cap_at(25);
+        lane.succeeded();
+        assert_eq!(lane.size, 3, "the configured maximum still applies");
+
+        lane.cap_at(0);
+        assert_eq!(lane.size, 1, "a cap of 0 still sends one call");
     }
 }
