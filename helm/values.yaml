@@ -314,6 +314,8 @@ workloads:
       # The dotNS (Asset Hub) lane has its own, much tighter, budget, and caps
       # itself each pass at what the chain accepts (dub_dotns_batch_cap).
       CHAIN_WRITER_DOTNS_BATCH_SIZE: "3"
+      # dotNS transactions pending inclusion at once; 1 = send, finalize, next.
+      CHAIN_WRITER_DOTNS_IN_FLIGHT: "8"
       CHAIN_WRITER_FINALIZE_SECS: "120"
       CHAIN_WRITER_HOLDER_ID: ""
       CHAIN_WRITER_LEASE_NAME: "people-chain-writer"

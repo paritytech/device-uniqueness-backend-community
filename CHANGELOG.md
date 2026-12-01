@@ -57,6 +57,24 @@ plan that rotation with the app teams. Local checkouts run `just dev-secrets`.
   connection to the node (a dropped or reconnecting connection, a request
   timeout, an ended status stream), which would fail the same way at any size.
   Those still back off.
+- **The dotNS lane is pipelined.** Up to `CHAIN_WRITER_DOTNS_IN_FLIGHT`
+  (default 8) Asset Hub transactions wait for inclusion at once, on consecutive
+  nonces, each followed to finality; a slot frees when its transaction is in a
+  best block, so a name reaches Asset Hub in a few seconds instead of waiting
+  for the previous one to finalize. dotNS transactions are now mortal (64
+  blocks). A row whose transaction ends without a verdict stays `SUBMITTING`
+  until a sweep settles it from chain evidence, instead of being deferred 30 s
+  and resent. Migration `0014` adds `dotns_nonce`, `dotns_birth_block` and
+  `dotns_included_block`. **Requires** the Asset Hub RPC node to keep block
+  bodies (default block pruning), and `ATTESTER_SIGNER_BALANCE_FLOOR_PLANCK` at
+  least `CHAIN_WRITER_DOTNS_IN_FLIGHT` fees. After the deploy the lane holds new
+  broadcasts until rows a previous writer left `SUBMITTING` are released. Set
+  `CHAIN_WRITER_DOTNS_IN_FLIGHT=1` for the old send–finalize–send pace. New
+  metrics: `dub_dotns_in_flight`, `dub_dotns_unresolved`,
+  `dub_dotns_inclusion_seconds`, `dub_dotns_finality_seconds`,
+  `dub_dotns_breaker_open`, `dub_dotns_sweep_unreadable_total`,
+  `dub_dotns_released_total`, `dub_dotns_nonce_resync_total`,
+  `dub_dotns_fenced_skip_total`. Design: `docs/pipelined-dotns-lane.md`.
 - **Vendored `testnet` metadata refreshed to v0.3.6.** `testnet` now builds
   against `next-people-paseo` / `next-asset-hub-paseo` `3006000`
   (individuality v0.3.6). No transaction-extension changes. `3005000` stays in

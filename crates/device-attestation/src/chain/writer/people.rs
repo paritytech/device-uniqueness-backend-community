@@ -81,6 +81,7 @@ impl Lane for People {
     type Link = PeopleLink;
     type Chain = PeopleChain;
     type Ctx = PeopleRuntime;
+    type Pipe = ();
 
     const NAME: &'static str = "people";
     const OWNED_ELSEWHERE: &'static str = "username owned by another account";
@@ -205,6 +206,7 @@ impl Lane for People {
         guard: &Guard,
         r: &Reservation,
         outcome: Outcome<'_>,
+        _fence: Option<&str>,
     ) -> Result<(), WriterError> {
         match outcome {
             Outcome::Landed | Outcome::Observed => {

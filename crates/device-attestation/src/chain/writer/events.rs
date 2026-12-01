@@ -2,7 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use anyhow::{Context as _, Result};
-use subxt::{error::DispatchError, extrinsics::ExtrinsicEvents, metadata::ArcMetadata, Config};
+use subxt::{
+    error::{DispatchError, EventsError},
+    events::Event,
+    extrinsics::ExtrinsicEvents,
+    metadata::ArcMetadata,
+    Config,
+};
 
 use chain_client::batch_item_results;
 
@@ -10,14 +16,74 @@ pub(super) fn check_proxied_call<T: Config>(
     events: &ExtrinsicEvents<T>,
     metadata: &ArcMetadata,
 ) -> Result<()> {
-    for event in events.iter() {
-        let event = event.context("decoding events")?;
+    let decoded = events
+        .iter()
+        .collect::<Result<Vec<_>, _>>()
+        .context("decoding events")?;
+    proxied_call_result(&decoded, metadata)
+}
+
+fn proxied_call_result<T: Config>(events: &[Event<'_, T>], metadata: &ArcMetadata) -> Result<()> {
+    for event in events {
         if event.pallet_name() != "Proxy" || event.event_name() != "ProxyExecuted" {
             continue;
         }
         check_dispatch_result(event.field_bytes(), metadata)?;
     }
     Ok(())
+}
+
+/// What a finalized extrinsic did, decided from its own events alone: the same
+/// reading `finalize`, `check_proxied_call` and `item_results` give the
+/// sequential lane, so a verdict reads the same however it was obtained.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Verdict {
+    /// A single, unbatched call: its outcome.
+    Single(Result<(), String>),
+    /// A `force_batch`: each item's outcome in call order, or why the batch
+    /// failed as a whole.
+    Batch(Result<Vec<Result<(), String>>, String>),
+}
+
+/// The verdict for one extrinsic, from its events. `single` says whether it was
+/// one bare call or a `force_batch`.
+pub(super) fn verdict<'a, T: Config + 'a>(
+    events: impl Iterator<Item = Result<Event<'a, T>, EventsError>>,
+    metadata: &ArcMetadata,
+    single: bool,
+) -> Verdict {
+    let whole = |reason: String| {
+        if single {
+            Verdict::Single(Err(reason))
+        } else {
+            Verdict::Batch(Err(reason))
+        }
+    };
+    let events = match events.collect::<Result<Vec<_>, _>>() {
+        Ok(events) => events,
+        Err(e) => return whole(format!("decoding events: {e}")),
+    };
+    if let Some(failed) = events
+        .iter()
+        .find(|e| e.pallet_name() == "System" && e.event_name() == "ExtrinsicFailed")
+    {
+        return whole(format!(
+            "dispatch failed: {}",
+            describe(failed.field_bytes(), metadata)
+        ));
+    }
+    if let Err(e) = proxied_call_result(&events, metadata) {
+        return whole(e.to_string());
+    }
+    if single {
+        return Verdict::Single(Ok(()));
+    }
+    Verdict::Batch(Ok(batch_item_results(events, |event| {
+        (event.pallet_name(), event.event_name())
+    })
+    .into_iter()
+    .map(|item| item.map_err(|event| describe(event.field_bytes(), metadata)))
+    .collect()))
 }
 
 fn check_dispatch_result(field_bytes: &[u8], metadata: &ArcMetadata) -> Result<()> {

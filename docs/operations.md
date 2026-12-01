@@ -614,9 +614,12 @@ without shrinking the lane.
   pass reads that and caps the lane at it — `dub_dotns_batch_cap` — on top of
   `CHAIN_WRITER_DOTNS_BATCH_SIZE`, so a runtime upgrade lowers the size before
   anything is sent. A `Transaction would exhaust the block limits` refusal still
-  re-queues the set at an unchanged `attempt` and halves the lane. At 1 name per
-  transaction and one transaction in flight, the lane lands roughly one name per
-  block finality, about 60 an hour.
+  re-queues the set at an unchanged `attempt` and halves the lane.
+- The dotNS lane keeps up to `CHAIN_WRITER_DOTNS_IN_FLIGHT` (default 8)
+  transactions waiting for inclusion at once, so after #253 it sends about that
+  many names per 2–4 s of inclusion time rather than one per finality round
+  (~36 s measured on paseo-next-v2). Set it to 1 to go back to send, finalize,
+  send the next. See "The pipelined dotNS lane" below.
 - A whole-batch failure does **not** advance any row toward `FAILED_TERMINAL`:
   `attempt` is unchanged and the set is deferred on one shared backoff. Rows
   piling up in `RETRY_AFTER` with a low `attempt` is the batch failing, not the
@@ -776,6 +779,48 @@ step whose dry run fails as a whole logs `work between passes failed` with the
 dispatch error: `StorageDepositNotEnoughFunds` (Revive error `0x17`) means the
 signer cannot pay the deposit.
 
+### The pipelined dotNS lane
+
+The dotNS lane keeps up to `CHAIN_WRITER_DOTNS_IN_FLIGHT` Asset Hub
+transactions waiting for inclusion and follows each to finality
+(`docs/pipelined-dotns-lane.md`). A row whose transaction ended without a
+verdict stays `SUBMITTING`; the sweep settles it from chain evidence, so
+`SUBMITTING` rows that outlive a transaction's ~2 min mortality are normal while
+the sweep works and are never resent blindly.
+
+**Requirement on `ASSET_HUB_RPC_URL`:** block pruning at its default
+(`archive-canonical`), or keeping at least as many blocks as the longest writer
+outage to tolerate. Default state pruning (256 blocks) is fine. Point it at one
+node, or a load balancer that keeps the connection on one node.
+
+**Signer balance:** set `ATTESTER_SIGNER_BALANCE_FLOOR_PLANCK` to at least
+`CHAIN_WRITER_DOTNS_IN_FLIGHT` times the worst-case `reserve_name` fee, so a full
+window can be paid after settlement has run.
+
+The lane holds new broadcasts, logging why at debug level, while: the window is
+full; finality lags over 32 blocks; settlement has waited over twice its
+interval; rows written by a writer from before this change are not yet released
+(once, after the deploy); or the breaker is open.
+
+Watch:
+
+- `dub_dotns_in_flight{state="pending"|"included"}`, `dub_dotns_unresolved`.
+- `dub_dotns_inclusion_seconds` — broadcast to best block, what clients wait on.
+  `dub_dotns_finality_seconds` — broadcast to finality.
+- `dub_dotns_breaker_open` = 1 — **alert.** Five broadcasts in a row ended with
+  no answer from the pool (`dotns lane breaker opened` in the logs). The lane
+  sends one probe per poll interval until the pool answers. Check the Asset Hub
+  RPC endpoint.
+- `dub_dotns_sweep_unreadable_total` rising — **alert.** The sweep could not
+  read a block body in a transaction's window, so those rows wait. The RPC node
+  is pruning blocks; see the requirement above.
+- `dub_dotns_released_total{how}` — how the sweep settled rows: `landed`,
+  `verdict`, `verdict_unreadable` (one attempt spent), `not_included` (re-queued
+  without an attempt), `legacy`.
+- `dub_dotns_nonce_resync_total{cause}` and `dub_dotns_fenced_skip_total` —
+  expected in small numbers; a steady climb of `no_verdict` means transactions
+  are being dropped from the pool.
+
 ## Writer rules
 
 - **Exactly one instance.** A nonce lane is (signing account, chain). Never
@@ -784,8 +829,9 @@ signer cannot pay the deposit.
   behind the same single lease. The `writer_lease` table is a best-effort
   deploy-overlap guard only — the chain nonce plus outbox reconciliation is the
   real serializer.
-- Restart-safe: reconciles `SUBMITTING` rows on both chains against chain state
-  rather than resubmitting. A reconcile whose owner read fails logs
+- Restart-safe: never resubmits a `SUBMITTING` row blindly. The People lane
+  reconciles them against chain state; the dotNS lane's sweep settles them from
+  chain evidence (see "The pipelined dotNS lane"). A reconcile whose owner read fails logs
   `reconcile failed; retrying on the next pass` (with a `lane` field) and is
   retried at the start of every pass until it reads every row, so a flaky RPC
   delays those rows but never strands them.

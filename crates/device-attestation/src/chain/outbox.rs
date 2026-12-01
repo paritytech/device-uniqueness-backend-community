@@ -457,7 +457,7 @@ pub async fn claim_dotns_due(pool: &PgPool, limit: i64) -> Result<Vec<Reservatio
            AND (dotns_status = 'PENDING' \
                 OR (dotns_status = 'RETRY_AFTER' \
                     AND (dotns_not_before IS NULL OR dotns_not_before <= now()))) \
-         ORDER BY created_at ASC LIMIT $1"
+         ORDER BY created_at ASC, id ASC LIMIT $1"
     ))
     .bind(limit)
     .fetch_all(pool)
@@ -597,17 +597,31 @@ where
     guarded_status(executor, guard, id, Status::FailedTerminal, None, Some(err)).await
 }
 
+/// Where a dotNS transaction was signed: its signer nonce and the block its
+/// mortality counts from. Stored on the row so a transaction that ended without
+/// a verdict can be settled from chain evidence later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DotnsSigning {
+    pub nonce: u64,
+    pub birth_block: u64,
+    /// How many `reserve_name` calls the transaction carried: 1 is a bare
+    /// call, more a `force_batch`.
+    pub calls: u16,
+}
+
 pub async fn mark_dotns_submitting(
     pool: &PgPool,
     guard: &Guard,
     id: i64,
     tx_hash: &str,
     attempt: i32,
+    signing: DotnsSigning,
 ) -> Result<bool, sqlx::Error> {
     let sql = format!(
         "UPDATE username_reservations \
          SET dotns_status='SUBMITTING', dotns_tx_hash=$2, dotns_attempt=$3, \
-             dotns_not_before=$4, updated_at=now() \
+             dotns_not_before=$4, dotns_nonce=$8, dotns_birth_block=$9, \
+             dotns_calls=$10, dotns_included_block=NULL, updated_at=now() \
          WHERE id=$1{LEASE_HELD}"
     );
     let done = sqlx::query(&sql)
@@ -618,9 +632,173 @@ pub async fn mark_dotns_submitting(
         .bind(&guard.lease_name)
         .bind(&guard.holder_id)
         .bind(guard.epoch)
+        .bind(i64::try_from(signing.nonce).unwrap_or(i64::MAX))
+        .bind(i64::try_from(signing.birth_block).unwrap_or(i64::MAX))
+        .bind(i16::try_from(signing.calls).unwrap_or(i16::MAX))
         .execute(pool)
         .await?;
     Ok(done.rows_affected() == 1)
+}
+
+/// What a write fenced on a row's transaction did. Told apart in one statement,
+/// because "the row moved on" and "the lease is gone" call for opposite
+/// reactions: skip the write, or stop writing at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fenced {
+    /// The row was still `SUBMITTING` with this transaction, and was written.
+    Written,
+    /// The lease is held, but the row is no longer `SUBMITTING` with this
+    /// transaction: another write settled it first.
+    Moved,
+    /// The lease is no longer held.
+    LeaseLost,
+}
+
+/// `dotns_status` (and its retry fields) for a row, only while the row is still
+/// `SUBMITTING` with transaction `tx_hash` and the lease is held.
+pub async fn fenced_dotns_status(
+    pool: &PgPool,
+    guard: &Guard,
+    id: i64,
+    tx_hash: &str,
+    status: DotnsStatus,
+    retry: Option<(OffsetDateTime, i32)>,
+    err: Option<&str>,
+) -> Result<Fenced, sqlx::Error> {
+    let (not_before, attempt) = match retry {
+        Some((nb, a)) => (Some(nb), Some(a)),
+        None => (None, None),
+    };
+    let row = sqlx::query(
+        "WITH lease AS (\
+             SELECT 1 FROM writer_lease \
+             WHERE name = $5 AND holder_id = $6 AND lease_epoch = $7 AND expires_at > now()\
+         ), written AS (\
+             UPDATE username_reservations \
+             SET dotns_status=$2, \
+                 dotns_not_before = CASE WHEN $2 = 'RETRY_AFTER' THEN $3 ELSE dotns_not_before END, \
+                 dotns_attempt = COALESCE($4, dotns_attempt), \
+                 dotns_last_error = COALESCE($8, dotns_last_error), \
+                 updated_at = now() \
+             WHERE id=$1 AND dotns_status='SUBMITTING' AND dotns_tx_hash=$9 \
+               AND EXISTS (SELECT 1 FROM lease) \
+             RETURNING 1\
+         ) \
+         SELECT EXISTS (SELECT 1 FROM lease) AS lease_held, \
+                EXISTS (SELECT 1 FROM written) AS written",
+    )
+    .bind(id)
+    .bind(status.as_str())
+    .bind(not_before)
+    .bind(attempt)
+    .bind(&guard.lease_name)
+    .bind(&guard.holder_id)
+    .bind(guard.epoch)
+    .bind(err)
+    .bind(tx_hash)
+    .fetch_one(pool)
+    .await?;
+    Ok(fenced(row.try_get("lease_held")?, row.try_get("written")?))
+}
+
+fn fenced(lease_held: bool, written: bool) -> Fenced {
+    match (lease_held, written) {
+        (true, true) => Fenced::Written,
+        (true, false) => Fenced::Moved,
+        (false, _) => Fenced::LeaseLost,
+    }
+}
+
+/// Record the best block a watch saw transaction `tx_hash` in, on every row it
+/// carries that is still `SUBMITTING` with it.
+pub async fn mark_dotns_included(
+    pool: &PgPool,
+    guard: &Guard,
+    tx_hash: &str,
+    block_hash: &str,
+) -> Result<Fenced, sqlx::Error> {
+    let row = sqlx::query(
+        "WITH lease AS (\
+             SELECT 1 FROM writer_lease \
+             WHERE name = $3 AND holder_id = $4 AND lease_epoch = $5 AND expires_at > now()\
+         ), written AS (\
+             UPDATE username_reservations SET dotns_included_block=$2 \
+             WHERE dotns_status='SUBMITTING' AND dotns_tx_hash=$1 \
+               AND EXISTS (SELECT 1 FROM lease) \
+             RETURNING 1\
+         ) \
+         SELECT EXISTS (SELECT 1 FROM lease) AS lease_held, \
+                EXISTS (SELECT 1 FROM written) AS written",
+    )
+    .bind(tx_hash)
+    .bind(block_hash)
+    .bind(&guard.lease_name)
+    .bind(&guard.holder_id)
+    .bind(guard.epoch)
+    .fetch_one(pool)
+    .await?;
+    Ok(fenced(row.try_get("lease_held")?, row.try_get("written")?))
+}
+
+/// A `SUBMITTING` dotNS row with what the sweep needs to settle it.
+#[derive(Debug, Clone)]
+pub struct DotnsInFlight {
+    pub reservation: Reservation,
+    pub tx_hash: Option<String>,
+    /// `None` on rows written before the pipelined lane.
+    pub signing: Option<DotnsSigning>,
+    pub included_block: Option<String>,
+}
+
+pub async fn dotns_in_flight(pool: &PgPool) -> Result<Vec<DotnsInFlight>, sqlx::Error> {
+    let rows = sqlx::query(&format!(
+        "SELECT {SELECT_COLS}, {IN_FLIGHT_COLS} FROM username_reservations \
+         WHERE dotns_status = 'SUBMITTING' ORDER BY created_at ASC, id ASC"
+    ))
+    .fetch_all(pool)
+    .await?;
+    rows.iter().map(row_to_in_flight).collect()
+}
+
+/// Every row transaction `tx_hash` carried, whatever its status now, in the
+/// order it carried them: claim order, `created_at` then `id`, exactly as
+/// [`claim_dotns_due`] sorts, so a batch's item results map onto the right
+/// rows. The tiebreaker matters: rows inserted together share `created_at`.
+pub async fn dotns_rows_of_transaction(
+    pool: &PgPool,
+    tx_hash: &str,
+) -> Result<Vec<DotnsInFlight>, sqlx::Error> {
+    let rows = sqlx::query(&format!(
+        "SELECT {SELECT_COLS}, {IN_FLIGHT_COLS} FROM username_reservations \
+         WHERE dotns_tx_hash = $1 ORDER BY created_at ASC, id ASC"
+    ))
+    .bind(tx_hash)
+    .fetch_all(pool)
+    .await?;
+    rows.iter().map(row_to_in_flight).collect()
+}
+
+const IN_FLIGHT_COLS: &str =
+    "dotns_tx_hash, dotns_nonce, dotns_birth_block, dotns_calls, dotns_included_block";
+
+fn row_to_in_flight(row: &sqlx::postgres::PgRow) -> Result<DotnsInFlight, sqlx::Error> {
+    let nonce: Option<i64> = row.try_get("dotns_nonce")?;
+    let birth: Option<i64> = row.try_get("dotns_birth_block")?;
+    let calls: Option<i16> = row.try_get("dotns_calls")?;
+    let signing = match (nonce, birth, calls) {
+        (Some(nonce), Some(birth), Some(calls)) => Some(DotnsSigning {
+            nonce: u64::try_from(nonce).unwrap_or(0),
+            birth_block: u64::try_from(birth).unwrap_or(0),
+            calls: u16::try_from(calls).unwrap_or(1),
+        }),
+        _ => None,
+    };
+    Ok(DotnsInFlight {
+        reservation: row_to_reservation(row)?,
+        tx_hash: row.try_get("dotns_tx_hash")?,
+        signing,
+        included_block: row.try_get("dotns_included_block")?,
+    })
 }
 
 pub async fn mark_dotns_reserved(
@@ -676,7 +854,7 @@ pub async fn mark_dotns_expired(
     guarded_dotns_status(pool, guard, id, DotnsStatus::Expired, None, Some(err)).await
 }
 
-async fn guarded_dotns_status(
+pub(crate) async fn guarded_dotns_status(
     pool: &PgPool,
     guard: &Guard,
     id: i64,

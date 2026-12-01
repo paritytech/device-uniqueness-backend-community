@@ -9,7 +9,7 @@ use time::OffsetDateTime;
 
 use super::{
     engine::{
-        Cx, PARK_BACKOFF_SECS, SIGNER_CONTENTION_BACKOFF_SECS, STALE_NONCE,
+        Cx, Drain, PARK_BACKOFF_SECS, SIGNER_CONTENTION_BACKOFF_SECS, STALE_NONCE,
         STALE_NONCE_BACKOFF_SECS,
     },
     error::WriterError,
@@ -61,10 +61,16 @@ pub(super) enum Defer {
     /// signed for a runtime upgrade not enacted yet. Spends no attempt;
     /// `reason` says which.
     NotYet,
+    /// The row's transaction ended without a verdict and the chain shows it
+    /// never landed. Spends no attempt.
+    Unlanded,
 }
 
-pub(super) trait Lane {
+pub(super) trait Lane: Sized {
     type Chain: NameRegistry;
+
+    /// What the lane keeps between passes beyond [`Drain`]'s own state.
+    type Pipe: Default;
 
     /// The connection this lane runs against, and its park policy.
     type Link: ChainLink<Chain = Self::Chain, Ctx = Self::Ctx>;
@@ -109,12 +115,31 @@ pub(super) trait Lane {
         rows: &[(&Reservation, [u8; 32])],
     ) -> Result<Vec<Result<(), String>>>;
 
+    /// Write `outcome` on `r`. With `fence`, only while the row is still
+    /// `SUBMITTING` with that transaction; a row that moved on is skipped.
     async fn record(
         pool: &PgPool,
         guard: &Guard,
         r: &Reservation,
         outcome: Outcome<'_>,
+        fence: Option<&str>,
     ) -> Result<(), WriterError>;
+
+    /// One pass. By default the sequential pass: one claimed set, submitted
+    /// and awaited to finality.
+    async fn pass(drain: &mut Drain<Self>, cx: &Cx<'_>) -> Result<bool, WriterError> {
+        drain.sequential_pass(cx).await
+    }
+
+    /// Bring the lane up from an unknown state.
+    async fn restart(drain: &mut Drain<Self>, cx: &Cx<'_>) -> Result<(), WriterError> {
+        drain.sequential_restart(cx).await
+    }
+
+    /// Whether work outside the lane may borrow its nonce now.
+    fn aside_ready(_drain: &Drain<Self>) -> bool {
+        true
+    }
 }
 
 pub(super) enum Gate {
@@ -193,6 +218,17 @@ pub(super) fn observe_defer(
                 reason,
                 "submission deferred without spending an attempt; the signer's nonce was \
                  already consumed on chain, re-reading it next pass"
+            );
+        }
+        Defer::Unlanded => {
+            record_submit_outcome(lane, "deferred");
+            tracing::warn!(
+                lane,
+                id = r.id,
+                username = %r.full_username,
+                until = %until,
+                reason,
+                "re-queued without spending an attempt; its transaction never landed"
             );
         }
         Defer::NotYet => tracing::warn!(

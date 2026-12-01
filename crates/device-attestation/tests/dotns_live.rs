@@ -69,6 +69,13 @@ async fn assign_on_people(pool: &PgPool, id: i64) {
         .expect("assign");
 }
 
+/// Where the fixture transactions were signed.
+const SIGNING: outbox::DotnsSigning = outbox::DotnsSigning {
+    nonce: 0,
+    birth_block: 0,
+    calls: 1,
+};
+
 #[tokio::test]
 #[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
 async fn the_dotns_lane_claims_only_assigned_rows_and_never_touches_people_status() {
@@ -135,7 +142,7 @@ async fn the_dotns_lane_claims_only_assigned_rows_and_never_touches_people_statu
     };
 
     assert!(
-        outbox::mark_dotns_submitting(&pool, &guard, in_lane, "0xdeadbeef", 1)
+        outbox::mark_dotns_submitting(&pool, &guard, in_lane, "0xdeadbeef", 1, SIGNING)
             .await
             .expect("mark submitting")
     );
@@ -271,7 +278,7 @@ async fn a_terminal_people_failure_abandons_the_dotns_lane() {
             .expect("mark retry")
     );
     assert!(
-        outbox::mark_dotns_submitting(&pool, &guard, submitting, "0xfeed", 1)
+        outbox::mark_dotns_submitting(&pool, &guard, submitting, "0xfeed", 1, SIGNING)
             .await
             .expect("mark submitting")
     );
@@ -394,6 +401,162 @@ async fn rows_predating_the_lane_are_never_submitted() {
             .iter()
             .any(|r| r.id == id),
         "a NULL dotns_status row must never enter the lane"
+    );
+
+    sqlx::query("DELETE FROM username_reservations WHERE base = $1")
+        .bind(&base)
+        .execute(&pool)
+        .await
+        .expect("clean up");
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
+async fn fenced_writes_tell_a_moved_row_from_a_lost_lease() {
+    let database_url = std::env::var("DEVICE_ATTESTATION_TEST_DATABASE_URL")
+        .expect("DEVICE_ATTESTATION_TEST_DATABASE_URL is required");
+    let _exclusive = lock_exclusive(&database_url).await;
+    let pool = device_attestation::db::connect(&database_url)
+        .await
+        .expect("connect and migrate");
+    let base = format!("dotnsfence{}", std::process::id());
+    sqlx::query("DELETE FROM writer_lease WHERE name = $1")
+        .bind(LEASE)
+        .execute(&pool)
+        .await
+        .expect("pre-clean lease");
+
+    let id = outbox::insert(&pool, &reservation(&base, "41", true))
+        .await
+        .expect("insert with dotns");
+    assign_on_people(&pool, id).await;
+    let epoch = lease::try_acquire(&pool, LEASE, "holder-a", Duration::from_secs(30))
+        .await
+        .expect("acquire lease")
+        .expect("lease is free");
+    let guard = Guard {
+        lease_name: LEASE.to_string(),
+        holder_id: "holder-a".to_string(),
+        epoch,
+    };
+    let signing = outbox::DotnsSigning {
+        nonce: 7,
+        birth_block: 1_000,
+        calls: 1,
+    };
+    assert!(
+        outbox::mark_dotns_submitting(&pool, &guard, id, "0xaaaa", 1, signing)
+            .await
+            .expect("mark submitting")
+    );
+
+    // The sweep sees what the row was signed with.
+    let in_flight = outbox::dotns_in_flight(&pool)
+        .await
+        .expect("read in flight");
+    let row = in_flight
+        .iter()
+        .find(|row| row.reservation.id == id)
+        .expect("the row is in flight");
+    assert_eq!(row.tx_hash.as_deref(), Some("0xaaaa"));
+    assert_eq!(row.signing, Some(signing));
+    assert_eq!(row.included_block, None);
+
+    assert_eq!(
+        outbox::mark_dotns_included(&pool, &guard, "0xaaaa", "0xb10c")
+            .await
+            .expect("mark included"),
+        outbox::Fenced::Written
+    );
+
+    // A late result for another transaction does not touch the row.
+    assert_eq!(
+        outbox::fenced_dotns_status(
+            &pool,
+            &guard,
+            id,
+            "0xbbbb",
+            DotnsStatus::Reserved,
+            None,
+            None
+        )
+        .await
+        .expect("fenced write"),
+        outbox::Fenced::Moved
+    );
+    assert_eq!(
+        dotns_status(&pool, id).await.as_deref(),
+        Some(DotnsStatus::Submitting.as_str())
+    );
+
+    // A resend clears the inclusion hint of the previous transaction.
+    assert!(
+        outbox::mark_dotns_submitting(&pool, &guard, id, "0xcccc", 2, signing)
+            .await
+            .expect("mark submitting again")
+    );
+    let in_flight = outbox::dotns_in_flight(&pool)
+        .await
+        .expect("read in flight");
+    let row = in_flight
+        .iter()
+        .find(|row| row.reservation.id == id)
+        .expect("the row is in flight");
+    assert_eq!(row.included_block, None);
+
+    assert_eq!(
+        outbox::fenced_dotns_status(
+            &pool,
+            &guard,
+            id,
+            "0xcccc",
+            DotnsStatus::Reserved,
+            None,
+            None
+        )
+        .await
+        .expect("fenced write"),
+        outbox::Fenced::Written
+    );
+
+    // A transaction's rows are found by its hash whatever their status now.
+    let carried = outbox::dotns_rows_of_transaction(&pool, "0xcccc")
+        .await
+        .expect("read the transaction's rows");
+    assert_eq!(
+        carried
+            .iter()
+            .map(|row| row.reservation.id)
+            .collect::<Vec<_>>(),
+        vec![id]
+    );
+    assert!(outbox::dotns_rows_of_transaction(&pool, "0xaaaa")
+        .await
+        .expect("read the old transaction's rows")
+        .is_empty());
+    assert_eq!(
+        dotns_status(&pool, id).await.as_deref(),
+        Some(DotnsStatus::Reserved.as_str())
+    );
+
+    // Without the lease, the write reports the lease, not the row.
+    let stale = Guard {
+        epoch: epoch + 1,
+        ..guard.clone()
+    };
+    assert_eq!(
+        outbox::fenced_dotns_status(
+            &pool,
+            &stale,
+            id,
+            "0xcccc",
+            DotnsStatus::Reserved,
+            None,
+            None
+        )
+        .await
+        .expect("fenced write"),
+        outbox::Fenced::LeaseLost
     );
 
     sqlx::query("DELETE FROM username_reservations WHERE base = $1")

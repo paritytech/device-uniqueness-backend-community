@@ -80,7 +80,7 @@ impl Cx<'_> {
         .await?)
     }
 
-    async fn hold(&self) -> Result<(), WriterError> {
+    pub(super) async fn hold(&self) -> Result<(), WriterError> {
         if !self.heartbeat().await? {
             return Err(WriterError::LeaseLost(Op::Draining));
         }
@@ -159,12 +159,12 @@ pub(super) struct Drain<L: Lane> {
     /// This lane's adaptive size and failure run. Deliberately per-lane: the
     /// two chains' weight budgets and call costs are unrelated, so one shared
     /// number would be wrong for both.
-    batch: BatchLane,
+    pub(super) batch: BatchLane,
     /// Cached account nonce on this lane's chain. Cleared after any submission
     /// that errored, because the nonce it consumed is then unknown.
-    nonce: Option<u64>,
+    pub(super) nonce: Option<u64>,
     /// This lane's connection and park state.
-    link: L::Link,
+    pub(super) link: L::Link,
     /// Whether rows a previous run left `SUBMITTING` still need reconciling.
     /// Set by every restart and cleared only once a reconcile has read them,
     /// so a lane that restarts while its chain is unreachable — or whose
@@ -175,7 +175,14 @@ pub(super) struct Drain<L: Lane> {
     /// read it.
     landed: AtomicBool,
     /// Whether the current pass moved any row out of the due set for good.
-    settled: AtomicBool,
+    pub(super) settled: AtomicBool,
+    /// State a lane keeps between passes beyond the above: the dotNS lane's
+    /// transactions in flight. Nothing for People.
+    pub(super) pipe: L::Pipe,
+    /// The transaction the writes being made belong to. While set, every row
+    /// write requires the row to still be `SUBMITTING` with this transaction,
+    /// so a late result never overwrites a row that has moved on.
+    pub(super) fence: Option<String>,
     lane: PhantomData<L>,
 }
 
@@ -188,15 +195,27 @@ impl<L: Lane> Drain<L> {
             reconcile_due: true,
             landed: AtomicBool::new(false),
             settled: AtomicBool::new(false),
+            pipe: L::Pipe::default(),
+            fence: None,
             lane: PhantomData,
         }
+    }
+
+    /// One pass of this lane, as the lane runs it.
+    pub(super) async fn pass(&mut self, cx: &Cx<'_>) -> Result<bool, WriterError> {
+        L::pass(self, cx).await
+    }
+
+    /// Bring this lane up from an unknown state, as the lane does it.
+    pub(super) async fn restart(&mut self, cx: &Cx<'_>) -> Result<(), WriterError> {
+        L::restart(self, cx).await
     }
 
     /// Bring the lane up from an unknown state: forget the cached nonce (the
     /// failure, or another holder, may have consumed it) and reconcile the
     /// rows left `SUBMITTING` — now if the chain is reachable, otherwise on
     /// the first pass that reaches it. Only a lost lease returns `Err`.
-    pub(super) async fn restart(&mut self, cx: &Cx<'_>) -> Result<(), WriterError> {
+    pub(super) async fn sequential_restart(&mut self, cx: &Cx<'_>) -> Result<(), WriterError> {
         self.nonce = None;
         self.reconcile_due = true;
         if let Some(chain) = self.link.up().await {
@@ -221,6 +240,9 @@ impl<L: Lane> Drain<L> {
         what: &'static str,
         work: impl AsyncFnOnce(&L::Chain, u64) -> Result<bool>,
     ) {
+        if !L::aside_ready(self) {
+            return;
+        }
         let Some(chain) = self.link.up().await else {
             return;
         };
@@ -245,7 +267,11 @@ impl<L: Lane> Drain<L> {
     /// lost lease are logged, not returned, and leave the reconcile due: the
     /// rows a failed read left behind stay `SUBMITTING`, and the next pass
     /// retries them.
-    async fn reconcile_on(&mut self, cx: &Cx<'_>, chain: &L::Chain) -> Result<(), WriterError> {
+    pub(super) async fn reconcile_on(
+        &mut self,
+        cx: &Cx<'_>,
+        chain: &L::Chain,
+    ) -> Result<(), WriterError> {
         if !std::mem::take(&mut self.reconcile_due) {
             return Ok(());
         }
@@ -273,7 +299,7 @@ impl<L: Lane> Drain<L> {
 
     /// Record one row's outcome, noting whether it landed or left the due
     /// set for good.
-    async fn record(
+    pub(super) async fn record(
         &self,
         cx: &Cx<'_>,
         r: &Reservation,
@@ -284,7 +310,7 @@ impl<L: Lane> Drain<L> {
             Outcome::Failed(_) | Outcome::Expired(_) => (false, true),
             Outcome::Retry(_) | Outcome::Park(_) | Outcome::Defer { .. } => (false, false),
         };
-        L::record(cx.pool, cx.guard, r, outcome).await?;
+        L::record(cx.pool, cx.guard, r, outcome, self.fence.as_deref()).await?;
         if landed {
             self.landed.store(true, Ordering::Relaxed);
         }
@@ -304,7 +330,7 @@ impl<L: Lane> Drain<L> {
     /// set stays a bare call — one registration should not pay for a
     /// `force_batch` wrapper, and its dispatch result is a genuine per-row
     /// verdict rather than a positional guess.
-    pub(super) async fn pass(&mut self, cx: &Cx<'_>) -> Result<bool, WriterError> {
+    pub(super) async fn sequential_pass(&mut self, cx: &Cx<'_>) -> Result<bool, WriterError> {
         let Some(chain) = self.link.up().await else {
             return Ok(true);
         };
@@ -360,7 +386,7 @@ impl<L: Lane> Drain<L> {
     /// whole-batch fault rather than any row's — spending an attempt each would
     /// walk an entire set to terminal over a flapping RPC, and unknown is never
     /// read as free.
-    async fn triage<'r>(
+    pub(super) async fn triage<'r>(
         &mut self,
         cx: &Cx<'_>,
         chain: &L::Chain,
@@ -488,7 +514,7 @@ impl<L: Lane> Drain<L> {
     /// positional mapping that does not line up with the calls submitted,
     /// because that is the one failure mode that would mark a row registered
     /// when it never landed.
-    async fn apply(
+    pub(super) async fn apply(
         &mut self,
         cx: &Cx<'_>,
         chain: &L::Chain,
@@ -550,7 +576,7 @@ impl<L: Lane> Drain<L> {
 
     /// Record one row's failed submission, from what the chain shows and how
     /// many attempts it has left.
-    async fn settle(
+    pub(super) async fn settle(
         &self,
         cx: &Cx<'_>,
         r: &Reservation,
@@ -621,7 +647,7 @@ impl<L: Lane> Drain<L> {
     /// The backoff is shared deliberately: a per-row `2^attempt` would put the
     /// entire set back into the very next pass simultaneously, which is the
     /// same batch failing the same way.
-    async fn retry_batch(
+    pub(super) async fn retry_batch(
         &mut self,
         cx: &Cx<'_>,
         rows: &[impl Row],
@@ -689,7 +715,11 @@ impl<L: Lane> Drain<L> {
         Ok(())
     }
 
-    async fn next_nonce(&mut self, cx: &Cx<'_>, chain: &L::Chain) -> Result<u64, WriterError> {
+    pub(super) async fn next_nonce(
+        &mut self,
+        cx: &Cx<'_>,
+        chain: &L::Chain,
+    ) -> Result<u64, WriterError> {
         if let Some(n) = self.nonce {
             return Ok(n);
         }
@@ -808,8 +838,10 @@ const SIGNER_CONTENTION: &[&str] = &[
     "priority of the transaction is too low",
     "too low priority",
     // Pool: the identical transaction is already queued. Resubmitting cannot
-    // improve on that; waiting can.
-    "Transaction Already Imported",
+    // improve on that; waiting can. The legacy RPC says "Transaction Already
+    // Imported" and `transactionWatch_v1` "Transaction is already imported";
+    // matching is case-insensitive, so this covers both.
+    "already imported",
     // Pool: the writer's own signature on the transaction does not check
     // (`BadProof`). The row cannot cause this: the signatures it carries are
     // checked by `PeopleLite` at dispatch and fail as `PeopleLite::` errors.
@@ -857,7 +889,7 @@ pub(super) const STALE_NONCE_BACKOFF_SECS: i64 = 6;
 /// which is why it defers instead of spending the row's attempt. A row deferred
 /// here is re-read against chain state on its next pass, so one that did land
 /// after the writer stopped watching is assigned rather than written off.
-const FINALIZE_TIMEOUT: &str = "finalization timed out";
+pub(super) const FINALIZE_TIMEOUT: &str = "finalization timed out";
 
 /// The pool's refusal of an extrinsic too heavy or too long for a block
 /// (`InvalidTransaction::ExhaustsResources`): the one whole-batch failure that
@@ -869,7 +901,7 @@ const EXHAUSTS_RESOURCES: &str = "Transaction would exhaust the block limits";
 /// elsewhere, or finalization was only slow: those fail the same at any size.
 /// Anything else halves, as before, so an unrecognised size limit still
 /// resolves itself.
-fn shrinks_batch(reason: &str) -> bool {
+pub(super) fn shrinks_batch(reason: &str) -> bool {
     reason.contains(EXHAUSTS_RESOURCES) || !is_signer_contention(reason)
 }
 
@@ -926,11 +958,12 @@ fn is_transport_backend(e: &subxt::error::BackendError) -> bool {
 }
 
 fn is_signer_contention(reason: &str) -> bool {
+    let lowered = reason.to_lowercase();
     reason.contains(FINALIZE_TIMEOUT)
         || reason.contains(STALE_NONCE)
         || SIGNER_CONTENTION
             .iter()
-            .any(|refusal| reason.contains(refusal))
+            .any(|refusal| lowered.contains(&refusal.to_lowercase()))
 }
 
 /// The pallets whose dispatch errors are a verdict on the row itself.
@@ -1290,6 +1323,14 @@ mod tests {
             SubmitFailureAction::Fail
         );
         assert!(!is_signer_contention("Resources::QueueFull"));
+    }
+
+    #[test]
+    fn an_already_imported_refusal_is_the_signers_in_either_wording() {
+        assert!(is_signer_contention("Transaction Already Imported"));
+        assert!(is_signer_contention(
+            "Transaction is invalid: Transaction is already imported"
+        ));
     }
 
     #[test]

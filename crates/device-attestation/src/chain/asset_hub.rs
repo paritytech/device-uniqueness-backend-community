@@ -11,7 +11,7 @@ use subxt::config::RpcConfigFor;
 use subxt::dynamic::{At as _, Value};
 use subxt::ext::scale_decode::DecodeAsType;
 use subxt::ext::scale_value::ValueDef;
-use subxt::utils::AccountId32;
+use subxt::utils::{AccountId32, H256};
 use subxt::OnlineClient;
 use subxt_rpcs::{LegacyRpcMethods, RpcClient};
 use tokio::sync::OnceCell;
@@ -508,12 +508,133 @@ impl AssetHub {
         ))
     }
 
+    /// The finalized head, as `(number, hash)`.
+    pub async fn finalized_head(&self) -> anyhow::Result<(u64, H256)> {
+        let at = self.client.at_current_block().await?;
+        Ok((at.block_number(), at.block_hash()))
+    }
+
+    /// The best head, as `(number, hash)`.
+    pub async fn best_head(&self) -> anyhow::Result<(u64, H256)> {
+        use subxt::config::Header as _;
+        let header = self
+            .rpc
+            .chain_get_header(None)
+            .await?
+            .context("the node has no best block")?;
+        let number = header.number();
+        let hash = self
+            .rpc
+            .chain_get_block_hash(Some(number.into()))
+            .await?
+            .with_context(|| format!("no canonical block at best number {number}"))?;
+        Ok((number, hash))
+    }
+
+    /// The finalized block's number and `account`'s nonce at that same block:
+    /// how many of its transactions are final, whoever sent them. Read at one
+    /// block, so the nonce never runs ahead of the number it is judged with.
+    pub async fn finalized_evidence(&self, account: &AccountId32) -> anyhow::Result<(u64, u64)> {
+        let at = self.client.at_current_block().await?;
+        let number = at.block_number();
+        let info = at
+            .storage()
+            .try_fetch(
+                subxt::dynamic::storage::<_, Value>("System", "Account"),
+                (*account,),
+            )
+            .await?;
+        let Some(info) = info else {
+            return Ok((number, 0));
+        };
+        let value = info.decode()?;
+        let nonce = value
+            .at("nonce")
+            .and_then(Value::as_u128)
+            .and_then(|nonce| u64::try_from(nonce).ok())
+            .context("System::Account has no nonce field")?;
+        Ok((number, nonce))
+    }
+
+    /// The number of block `hash`, read through the legacy methods. `None`
+    /// when the node does not know the block.
+    pub async fn block_number(&self, hash: H256) -> anyhow::Result<Option<u64>> {
+        use subxt::config::Header as _;
+        Ok(self
+            .rpc
+            .chain_get_header(Some(hash))
+            .await?
+            .map(|header| header.number()))
+    }
+
+    /// The hash of the canonical block at `number`, read through the legacy
+    /// methods. `None` when the node knows no block there.
+    pub async fn canonical_hash(&self, number: u64) -> anyhow::Result<Option<H256>> {
+        Ok(self.rpc.chain_get_block_hash(Some(number.into())).await?)
+    }
+
+    /// The hashes of a block's extrinsics, in order, read through the legacy
+    /// methods. `None` when the node no longer has the body.
+    pub async fn extrinsic_hashes(&self, block: H256) -> anyhow::Result<Option<Vec<H256>>> {
+        Ok(self.rpc.chain_get_block(Some(block)).await?.map(|details| {
+            details
+                .block
+                .extrinsics
+                .iter()
+                .map(|ext| H256(sp_crypto_hashing::blake2_256(&ext.0)))
+                .collect()
+        }))
+    }
+
+    /// `System::Events` at `block`, raw, read through the legacy methods so an
+    /// absent or pruned state is never mistaken for "no events".
+    pub async fn raw_events(&self, block: H256) -> RawEvents {
+        match self.rpc.state_get_storage(&events_key(), Some(block)).await {
+            Ok(Some(bytes)) => RawEvents::Read(bytes),
+            Ok(None) => RawEvents::Pruned,
+            Err(e) => {
+                let message = e.to_string();
+                if is_pruned_state(&message) {
+                    RawEvents::Pruned
+                } else {
+                    RawEvents::Transient(message)
+                }
+            }
+        }
+    }
+
     pub async fn next_nonce(&self, account: &AccountId32) -> anyhow::Result<u64> {
         self.rpc
             .system_account_next_index(account)
             .await
             .context("system_accountNextIndex on Asset Hub")
     }
+}
+
+/// What a read of `System::Events` at a past block returned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RawEvents {
+    Read(Vec<u8>),
+    /// The node no longer has the block's state. A block that holds an
+    /// extrinsic always has events, so an empty answer means the same.
+    Pruned,
+    /// Anything else, which a later read may not repeat.
+    Transient(String),
+}
+
+/// The storage key of `System::Events`.
+fn events_key() -> Vec<u8> {
+    let mut key = sp_crypto_hashing::twox_128(b"System").to_vec();
+    key.extend_from_slice(&sp_crypto_hashing::twox_128(b"Events"));
+    key
+}
+
+/// Whether a node's error for a state read says the state is gone. Substrate
+/// answers a read at a pruned block with `UnknownBlock("State already discarded
+/// for 0x…")`, wrapped by the RPC layer, so the phrase is searched for anywhere
+/// in the message.
+fn is_pruned_state(message: &str) -> bool {
+    message.contains("State already discarded") || message.contains("UnknownBlock")
 }
 
 /// The discriminators at the positions of `present`, which index keys built

@@ -424,6 +424,21 @@ Operational invariants an agent must respect when touching the code.
   lapse under the other lane or the periodic passes. Only a lost lease ends both, at once, mid-pass
   if need be — safe because a row is marked `SUBMITTING` before its extrinsic is broadcast, so the
   next holder's reconcile settles it.
+- **The dotNS lane is pipelined; the People lane is sequential.** The People lane sends one
+  extrinsic and waits for it to finalize before the next. The dotNS lane keeps up to
+  `CHAIN_WRITER_DOTNS_IN_FLIGHT` extrinsics waiting for inclusion at once, on consecutive nonces of
+  its signer, and follows each with a watch until it finalizes; a slot frees when its extrinsic is
+  in a best block. Its transactions are mortal (64 blocks). The rule that keeps this safe: **a row
+  whose transaction ended without a verdict stays `SUBMITTING` until chain evidence settles it**
+  — dropped, invalid after acceptance, timed out, an unanswered broadcast, a lost subscription, or
+  a restart. A sweep then reads, at the finalized block, the signer's nonce and the row's owner;
+  once the nonce has passed the row's or its mortality has run out, it looks for the transaction's
+  hash in the finalized bodies of its mortality window. Found → its real verdict from that block's
+  events (or one attempt, if the node pruned the state). Not found, with every body read → it never
+  landed, re-queued without an attempt. An unreadable body → the row waits. The decision uses blocks
+  and nonces, never time, and replaces the restart reconcile for this lane. Every write from a
+  watch or the sweep is fenced on `dotns_tx_hash`, so a late result never overwrites a row that has
+  moved on. Design and its review: `docs/pipelined-dotns-lane.md`.
 - **The dotNS gateway lane is a second state machine on the same row.** Usernames
   live in two independent stores with no bridge between them. People
   `Resources::UsernameOwnerOf` is written by `PeopleLite.attest`. The Asset Hub dotNS contracts
