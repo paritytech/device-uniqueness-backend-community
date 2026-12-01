@@ -96,12 +96,17 @@ if [ "$mode" = "chain" ]; then
   exit 0
 fi
 
-# Deterministic database-only gate: 12 suites / 35 ignored tests. Keep this
+# Deterministic database-only gate: 13 suites / 36 ignored tests. Keep this
 # list here so local tests, CI, and coverage all execute the same catalog.
 for suite in allocation_live auth_live outbox_live dotns_live queue_live voucher_live; do
   DEVICE_ATTESTATION_TEST_DATABASE_URL="$device_attestation_url" \
     "${cargo_cmd[@]}" -p device-attestation --test "$suite" -- --ignored
 done
+
+# The pipelined dotNS lane against a scripted Asset Hub. It reaches the
+# writer's private internals, so it is a library test, filtered by path.
+DEVICE_ATTESTATION_TEST_DATABASE_URL="$device_attestation_url" \
+  "${cargo_cmd[@]}" -p device-attestation --lib -- --ignored chain::writer::pipeline::scripted
 
 # `ingest_live` and `chain_identity_live` both drive the singleton `sync_state`
 # row, and `chain_identity_live` clears `assigned_usernames` wholesale — this

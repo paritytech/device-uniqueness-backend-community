@@ -1047,6 +1047,9 @@ fn parse_hash(hex: &str) -> Option<H256> {
 }
 
 #[cfg(test)]
+mod scripted;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
