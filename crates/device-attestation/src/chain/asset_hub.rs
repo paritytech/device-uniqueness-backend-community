@@ -104,6 +104,11 @@ enum LimitsSource {
     Storage,
     /// The `MaxValiditySeconds`, `MaxFutureSkewSeconds` and
     /// `MaxContractCallWeight` constants.
+    ///
+    /// Read from the metadata the client fetched when it connected. Where the
+    /// runtime backs them with `pallet-parameters`, a governance change shows
+    /// only once the lane reconnects or the runtime upgrades;
+    /// `docs/operations.md` tells operators to restart the writer after one.
     Constants,
 }
 

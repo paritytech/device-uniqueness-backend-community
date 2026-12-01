@@ -596,7 +596,9 @@ retried only after 20 consecutive successful submissions. A chain that rejects
 not `Utility.force_batch` is the case to check first) therefore settles at a size
 of 1 rather than alternating 1 → 2 → fail and paying a fee on every other pass. A
 failure that would repeat at any size — a chain read before submission, a nonce held or
-already spent, a finalization timeout — backs the set off without shrinking the lane.
+already spent, a finalization timeout, a lost connection to the node (a dropped or
+reconnecting connection, a request timeout, an ended status stream) — backs the set off
+without shrinking the lane.
 
 - Size sitting well below the max, or pinned at 1 → the chain is rejecting whole
   batches. Look for `registration batch failed as a whole` in the logs; the line
@@ -703,7 +705,14 @@ delta(dub_dotns_outbox_depth{status="EXPIRED"}[1h]) > 0
 `dub_dotns_signature_validity_seconds`, `dub_dotns_future_skew_seconds` and
 `dub_dotns_batch_cap` are read from the chain on every pass with rows due, so a
 `set_limits` call or a runtime upgrade shows on them without a restart. The
-batch cap follows `MaxLimits`, not `set_limits`: `reserve_name` is charged the
+exception is a runtime that still keeps the limits as constants backed by
+`pallet-parameters` (Asset Hub Polkadot until it carries
+individuality-community#253): a constant's value is the one the metadata held
+when the lane connected, so a governance change to one of those parameters
+shows only after the writer restarts (or the lane parks and redials) or the
+runtime upgrades. **Restart the writer after such a parameter change.** Until
+then it holds the old window, and a raised one makes it expire rows the chain
+would still accept. The batch cap follows `MaxLimits`, not `set_limits`: `reserve_name` is charged the
 `MaxLimits` contract-call weight whatever the live limit, so only a runtime
 upgrade moves it. A lane that cannot read its runtime context on a pass parks
 (`dub_dotns_lane_connected` drops to `0`) and redials on its usual interval.

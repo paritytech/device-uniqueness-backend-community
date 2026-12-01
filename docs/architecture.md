@@ -325,7 +325,8 @@ Operational invariants an agent must respect when touching the code.
   size (AIMD, `chain_client::settle_batch_size`): halved when a batch is refused as too big
   (`Transaction would exhaust the block limits`) or fails for a reason the writer does not recognise
   (floor 1), but not when the failure would repeat at any size — a read before submission, a nonce
-  held or already spent, a finalization timeout. It grows by
+  held or already spent, a finalization timeout, a lost connection to the node (recognised from
+  the subxt error type, not its text). It grows by
   one per successful submission, capped at the configured value and at one below the smallest size
   known to have failed — the lane re-probes that size only after a long clean run, so a chain that
   rejects every batch of two or more converges on 1 instead of alternating forever. The two lanes size independently,

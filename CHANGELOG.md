@@ -35,7 +35,10 @@ plan that rotation with the app teams. Local checkouts run `just dev-secrets`.
   from the metadata, so it runs on both shapes, and re-reads them each pass, so
   a `set_limits` call or a runtime upgrade applies without a restart (the batch
   cap follows `MaxLimits`, which `reserve_name`'s weight charges, so only an
-  upgrade moves it). A lane whose runtime turns unreadable while connected now
+  upgrade moves it). On a runtime that keeps the limits as constants backed by
+  `pallet-parameters` (Asset Hub Polkadot before #253), a parameter change shows
+  only after a writer restart or a runtime upgrade: restart the writer after
+  one, or it keeps the old window. A lane whose runtime turns unreadable while connected now
   parks and redials instead of failing every pass. Releases
   before this one cannot reconnect the dotNS lane once that runtime is enacted:
   **deploy this release first**, and drain the dotNS backlog so no row waits out
@@ -50,8 +53,10 @@ plan that rotation with the app teams. Local checkouts run `just dev-secrets`.
 - **A whole-batch failure shrinks the batch only when size could be the cause.**
   Both lanes still halve on `Transaction would exhaust the block limits` and on
   failures the writer does not recognise, but no longer on a failed read before
-  submission, a held or stale nonce, or a finalization timeout, which would fail
-  the same way at any size. Those still back off.
+  submission, a held or stale nonce, a finalization timeout, or a lost
+  connection to the node (a dropped or reconnecting connection, a request
+  timeout, an ended status stream), which would fail the same way at any size.
+  Those still back off.
 - **Vendored `testnet` metadata refreshed to v0.3.6.** `testnet` now builds
   against `next-people-paseo` / `next-asset-hub-paseo` `3006000`
   (individuality v0.3.6). No transaction-extension changes. `3005000` stays in

@@ -476,7 +476,7 @@ impl<L: Lane> Drain<L> {
                 // Reset the cached nonce; re-fetch on the next attempt.
                 self.nonce = None;
                 let reason = e.to_string();
-                let shrink = shrinks_batch(&reason);
+                let shrink = !is_transport_failure(&e) && shrinks_batch(&reason);
                 self.retry_batch(cx, rows, &reason, shrink).await
             }
         }
@@ -873,6 +873,58 @@ fn shrinks_batch(reason: &str) -> bool {
     reason.contains(EXHAUSTS_RESOURCES) || !is_signer_contention(reason)
 }
 
+/// Whether a failed submission lost its connection to the node rather than
+/// getting an answer from it.
+fn is_transport_failure(e: &anyhow::Error) -> bool {
+    use subxt::error::{
+        BackendError, ExtrinsicError, TransactionEventsError, TransactionProgressError,
+    };
+
+    e.chain().any(|cause| {
+        if let Some(e) = cause.downcast_ref::<ExtrinsicError>() {
+            match e {
+                ExtrinsicError::ErrorSubmittingTransaction(b)
+                | ExtrinsicError::TransactionStatusStreamError(b) => is_transport_backend(b),
+                ExtrinsicError::UnexpectedEndOfTransactionStatusStream => true,
+                _ => false,
+            }
+        } else if let Some(e) = cause.downcast_ref::<TransactionProgressError>() {
+            match e {
+                TransactionProgressError::CannotGetNextProgressUpdate(b) => is_transport_backend(b),
+                TransactionProgressError::UnexpectedEndOfTransactionStatusStream => true,
+                _ => false,
+            }
+        } else if let Some(e) = cause.downcast_ref::<TransactionEventsError>() {
+            match e {
+                TransactionEventsError::CannotFetchBlockBody { error, .. } => {
+                    is_transport_backend(error)
+                }
+                _ => false,
+            }
+        } else if let Some(b) = cause.downcast_ref::<BackendError>() {
+            is_transport_backend(b)
+        } else {
+            false
+        }
+    })
+}
+
+fn is_transport_backend(e: &subxt::error::BackendError) -> bool {
+    use subxt::{
+        error::{BackendError, RpcError},
+        rpcs::Error as Rpc,
+    };
+
+    match e {
+        BackendError::Rpc(RpcError::ClientError(Rpc::User(_))) => false,
+        BackendError::Rpc(RpcError::ClientError(
+            Rpc::Client(_) | Rpc::DisconnectedWillReconnect(_),
+        )) => true,
+        BackendError::Rpc(RpcError::SubscriptionDropped | RpcError::LimitReached) => true,
+        _ => false,
+    }
+}
+
 fn is_signer_contention(reason: &str) -> bool {
     reason.contains(FINALIZE_TIMEOUT)
         || reason.contains(STALE_NONCE)
@@ -1253,6 +1305,42 @@ mod tests {
             shrinks_batch("an error nothing above recognises"),
             "an unrecognised failure halves, so an unknown size limit still resolves"
         );
+    }
+
+    #[test]
+    fn a_lost_connection_never_shrinks_the_lane() {
+        use subxt::{
+            error::{BackendError, ExtrinsicError, RpcError, TransactionProgressError},
+            rpcs::{Error as Rpc, UserError},
+        };
+
+        let dropped = || BackendError::from(Rpc::DisconnectedWillReconnect("reset".into()));
+        let timed_out = || BackendError::from(Rpc::Client("request timeout".into()));
+        let lost = [
+            anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(timed_out())),
+            anyhow::Error::from(ExtrinsicError::TransactionStatusStreamError(dropped())),
+            anyhow::Error::from(ExtrinsicError::UnexpectedEndOfTransactionStatusStream),
+            anyhow::Error::from(TransactionProgressError::CannotGetNextProgressUpdate(
+                dropped(),
+            )),
+            anyhow::Error::from(BackendError::Rpc(RpcError::SubscriptionDropped))
+                .context("submitting the batch"),
+        ];
+        for e in &lost {
+            assert!(is_transport_failure(e), "{e:#}");
+        }
+
+        // The node's own JSON-RPC answer, where pool refusals arrive.
+        let refused = anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(
+            BackendError::from(Rpc::User(UserError {
+                code: 1010,
+                message: format!("Invalid Transaction: {EXHAUSTS_RESOURCES}"),
+                data: None,
+            })),
+        ));
+        assert!(!is_transport_failure(&refused));
+        assert!(shrinks_batch(&refused.to_string()));
+        assert!(!is_transport_failure(&anyhow::anyhow!("anything else")));
     }
 
     #[test]
