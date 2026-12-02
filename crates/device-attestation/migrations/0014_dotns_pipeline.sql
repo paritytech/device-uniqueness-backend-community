@@ -1,7 +1,7 @@
--- The pipelined dotNS lane (docs/pipelined-dotns-lane.md) keeps several Asset
--- Hub transactions in flight and settles a row whose transaction ended without
--- a verdict from chain evidence alone. That needs, per row, what the evidence
--- is read against:
+-- The pipelined dotNS lane (docs/architecture.md; "The pipelined dotNS lane"
+-- in docs/operations.md) keeps several Asset Hub transactions in flight and
+-- settles a row whose transaction ended without a verdict from chain evidence
+-- alone. That needs, per row, what the evidence is read against:
 --
 --   dotns_nonce          -> the signer nonce the row's transaction was signed
 --                           at. The transaction is decided once the signer's

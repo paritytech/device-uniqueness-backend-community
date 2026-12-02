@@ -65,10 +65,11 @@ plan that rotation with the app teams. Local checkouts run `just dev-secrets`.
   without waiting for the previous one to finalize. dotNS transactions are now mortal (64
   blocks). A row whose transaction ends without a verdict stays `SUBMITTING`
   until a sweep settles it from chain evidence, instead of being deferred 30 s
-  and resent. Migration `0014` adds `dotns_nonce`, `dotns_birth_block` and
-  `dotns_included_block`. **Requires** the Asset Hub RPC node to keep block
-  bodies (default block pruning), and `ATTESTER_SIGNER_BALANCE_FLOOR_PLANCK` at
-  least `CHAIN_WRITER_DOTNS_IN_FLIGHT` fees. After the deploy the lane holds new
+  and resent. Migration `0014` adds `dotns_nonce`, `dotns_birth_block`,
+  `dotns_included_block` and `dotns_calls`. **Requires** the Asset Hub RPC node
+  to keep block bodies (default block pruning), and
+  `ATTESTER_SIGNER_BALANCE_FLOOR_PLANCK` at least `CHAIN_WRITER_DOTNS_IN_FLIGHT`
+  fees. After the deploy the lane holds new
   broadcasts until rows a previous writer left `SUBMITTING` are released. New
   metrics: `dub_dotns_in_flight`, `dub_dotns_unresolved`,
   `dub_dotns_inclusion_seconds`, `dub_dotns_finality_seconds`,

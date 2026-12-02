@@ -610,10 +610,10 @@ without shrinking the lane.
 - The dotNS lane sizes itself from the chain. Each `reserve_name` is charged
   the gateway's contract-call weight up front (`MaxLimits.contract_call_weight`,
   4 MiB of proof, from individuality-community#253 on; `MaxContractCallWeight`,
-  2 MiB, before), so only 1 fits in an extrinsic after #253 and 3 before. Each
-  pass reads that and caps the lane at it — `dub_dotns_batch_cap` — on top of
-  `CHAIN_WRITER_DOTNS_BATCH_SIZE`, so a runtime upgrade lowers the size before
-  anything is sent. A `Transaction would exhaust the block limits` refusal still
+  2 MiB, before), so only 1 fits in an extrinsic after
+  individuality-community#253 and 3 before. Each pass reads that and caps the
+  lane at it — `dub_dotns_batch_cap` — on top of `CHAIN_WRITER_DOTNS_BATCH_SIZE`,
+  so a runtime upgrade lowers the size before anything is sent. A `Transaction would exhaust the block limits` refusal still
   re-queues the set at an unchanged `attempt` and halves the lane.
 - The dotNS lane keeps up to `CHAIN_WRITER_DOTNS_IN_FLIGHT` (default 1)
   transactions waiting for inclusion at once. At 1 it sends, waits for
