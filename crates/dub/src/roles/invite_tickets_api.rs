@@ -25,7 +25,7 @@ pub async fn run() -> anyhow::Result<()> {
         state.clone(),
         invite_tickets::http::readiness,
     );
-    let app = routes(state);
+    let app = crate::version::merge(routes(state));
 
     let listener = tokio::net::TcpListener::bind(bind_addr)
         .await

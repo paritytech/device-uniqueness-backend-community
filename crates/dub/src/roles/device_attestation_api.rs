@@ -40,7 +40,7 @@ pub async fn run() -> anyhow::Result<()> {
         probe_state,
         |(p, c, a)| device_attestation::http::health::api_probe(p, c, a),
     );
-    let app = routes(state);
+    let app = crate::version::merge(routes(state));
 
     let listener = tokio::net::TcpListener::bind(bind_addr)
         .await

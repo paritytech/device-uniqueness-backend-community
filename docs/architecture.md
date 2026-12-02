@@ -516,10 +516,10 @@ Operational invariants an agent must respect when touching the code.
 - **HTTP** (`device-attestation::http`): router in `http.rs` wrapped in a tower-http stack
   (request-id → trace → 30s timeout) with graceful shutdown. Health at `/livez`, `/readyz` (gates on
   a live Postgres `SELECT 1`, the People Chain RPC and the Asset Hub RPC),
-  `/healthcheck`; JWKS at `/.well-known/jwks.json`. Every HTTP process, `all-in-one` included,
-  serves `GET /api/v1/version` from `http_common::version`: the workspace version, the git commit
-  and the network, all compiled into the binary, so a deployment cannot misreport them. Through
-  the edge it is `device-attestation-api`'s answer. `AppState` carries
+  `/healthcheck`; JWKS at `/.well-known/jwks.json`. Every HTTP role, `all-in-one` included,
+  serves `GET /api/v1/version` from `dub::version`: the workspace version, the git commit and the
+  network, all compiled into the binary, so a deployment cannot misreport them. Through the edge
+  it is `device-attestation-api`'s answer. `AppState` carries
   the Postgres pool, `ChainClient`, `Jwt` and `Config`, plus the rate limiter, the attestation CRL
   cache and the optional DeviceCheck / Play Integrity clients. `username-indexer` uses the same tower-http
   stack, but its `/readyz` also reports index freshness and it never publishes JWKS — it holds

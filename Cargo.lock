@@ -85,6 +85,7 @@ version = "0.9.0"
 dependencies = [
  "anyhow",
  "device-attestation",
+ "dub",
  "invite-tickets",
  "notifications",
  "serde_json",
@@ -1449,6 +1450,7 @@ dependencies = [
  "notifications",
  "reqwest",
  "secrecy",
+ "serde",
  "serde_json",
  "sqlx",
  "time",
@@ -1457,6 +1459,7 @@ dependencies = [
  "tracing",
  "turn",
  "username-indexer",
+ "utoipa",
 ]
 
 [[package]]
@@ -2242,14 +2245,12 @@ dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
  "moka",
- "serde",
  "serde_json",
  "thiserror 2.0.18",
  "tokio",
  "tower-http",
  "tracing",
  "tracing-subscriber",
- "utoipa",
 ]
 
 [[package]]
@@ -3190,7 +3191,6 @@ dependencies = [
  "anyhow",
  "axum",
  "base64",
- "chain-types",
  "ed25519-dalek",
  "http-common",
  "jsonwebtoken",

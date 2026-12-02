@@ -30,6 +30,7 @@ pub fn merged_doc() -> Value {
     let turn = serde_json::to_value(turn::openapi::ApiDoc::openapi()).expect("turn doc");
     let notify =
         serde_json::to_value(notifications::openapi::ApiDoc::openapi()).expect("notify doc");
+    let version = serde_json::to_value(dub::version::ApiDoc::openapi()).expect("version doc");
 
     let others = [
         &indexer,
@@ -37,6 +38,7 @@ pub fn merged_doc() -> Value {
         &invites,
         &turn,
         &notify,
+        &version,
     ];
     for other in others {
         merge_object(&mut base, other, "/paths");

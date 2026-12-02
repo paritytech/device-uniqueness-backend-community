@@ -9,7 +9,6 @@ pub mod layers;
 pub mod metrics;
 pub mod rate_limiter;
 pub mod telemetry;
-pub mod version;
 
 pub use auth::{AuthSubject, HasJwtVerifier};
 pub use error::FieldError;

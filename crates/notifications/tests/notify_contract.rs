@@ -254,23 +254,3 @@ async fn readiness_needs_no_external_dependency() {
     assert_eq!(body["status"], "ready");
     assert_eq!(body["service"], "notifications");
 }
-
-// notify-relay serves every environment, so its build can differ from the
-// device-attestation-api build the edge reports.
-#[tokio::test]
-async fn version_route_response() {
-    let base = spawn(ios_success(), android_success()).await;
-    let res = reqwest::get(format!("{base}/api/v1/version"))
-        .await
-        .unwrap();
-    assert_eq!(res.status(), 200);
-    let body: Value = res.json().await.unwrap();
-    assert_eq!(
-        body,
-        json!({
-            "version": env!("CARGO_PKG_VERSION"),
-            "commit": option_env!("DUB_GIT_COMMIT").filter(|commit| !commit.is_empty()),
-            "network": chain_types::NETWORK,
-        })
-    );
-}

@@ -125,7 +125,7 @@ pub async fn run() -> anyhow::Result<()> {
     let app = http_common::layers::standard_layers(
         Router::new()
             .merge(health_router().with_state(health))
-            .merge(http_common::version::router())
+            .merge(crate::version::router())
             // The edge file-serves this from the same committed artifact; with
             // no edge in front, the process serves it itself.
             .nest_service("/docs", ServeDir::new(docs_root()))

@@ -59,7 +59,6 @@ of `{ field, message }` when the failure is per-field validation."
         crate::http::health::healthcheck,
         crate::http::health::livez,
         crate::http::health::readyz,
-        http_common::version::version,
         crate::http::jwks,
         crate::usernames::attester,
         crate::auth::challenge::issue,
@@ -73,7 +72,6 @@ of `{ field, message }` when the failure is per-field validation."
     components(schemas(
         crate::http::error::ErrorResponse,
         crate::http::health::Status,
-        http_common::version::BuildInfo,
         crate::auth::challenge::ChallengeResponse,
         crate::auth::app_attest::AppAttestRequest,
         crate::auth::token::TokenResponse,

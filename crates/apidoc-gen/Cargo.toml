@@ -18,6 +18,8 @@ username-indexer = { path = "../username-indexer" }
 invite-tickets = { path = "../invite-tickets" }
 turn = { path = "../turn" }
 notifications = { path = "../notifications" }
+# `GET /api/v1/version`, which only the binary crate serves.
+dub = { path = "../dub" }
 utoipa.workspace = true
 serde_json = { version = "1", features = ["preserve_order"] }
 anyhow.workspace = true

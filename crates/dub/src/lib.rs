@@ -4,3 +4,4 @@
 pub mod roles;
 pub mod routes;
 pub mod shutdown;
+pub mod version;

@@ -30,7 +30,7 @@ pub async fn run() -> anyhow::Result<()> {
         .with_context(|| format!("binding {bind_addr}"))?;
     tracing::info!(addr = %bind_addr, "notify-relay listening");
 
-    axum::serve(listener, routes(state))
+    axum::serve(listener, crate::version::merge(routes(state)))
         .with_graceful_shutdown(crate::shutdown::drain())
         .await
         .context("server error")?;

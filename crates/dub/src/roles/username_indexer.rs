@@ -39,7 +39,7 @@ pub async fn run() -> anyhow::Result<()> {
         (pool, state.chain.clone()),
         |(p, c)| username_indexer::http::health::probe(p, c),
     );
-    axum::serve(listener, routes(state))
+    axum::serve(listener, crate::version::merge(routes(state)))
         .with_graceful_shutdown(crate::shutdown::drain())
         .await
         .context("server error")?;

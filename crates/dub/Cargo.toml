@@ -37,7 +37,9 @@ tokio.workspace = true
 axum.workspace = true
 tracing.workspace = true
 anyhow.workspace = true
+serde.workspace = true
 serde_json.workspace = true
+utoipa.workspace = true
 # `/docs`: with no edge in front, the process file-serves the committed API
 # reference itself.
 tower-http = { version = "0.6", features = ["fs"] }
