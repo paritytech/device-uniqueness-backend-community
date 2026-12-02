@@ -9,10 +9,10 @@ use time::OffsetDateTime;
 
 use super::{
     engine::{
-        Cx, Drain, PARK_BACKOFF_SECS, SIGNER_CONTENTION_BACKOFF_SECS, STALE_NONCE,
-        STALE_NONCE_BACKOFF_SECS,
+        Cx, Drain, PARK_BACKOFF_SECS, SIGNER_CONTENTION_BACKOFF_SECS, STALE_NONCE_BACKOFF_SECS,
     },
     error::WriterError,
+    failure::Failure,
     link::Link as ChainLink,
     observe::record_submit_outcome,
 };
@@ -168,8 +168,8 @@ impl Gate {
 /// Re-queue a row for a failure that belongs to the signer's nonce rather than
 /// to the row. Spends no attempt, so a pool jam that outlives the whole retry
 /// budget cannot turn a perfectly valid registration terminal.
-pub(super) fn signer_defer(reason: &str) -> Outcome<'_> {
-    let (backoff, cause) = signer_defer_cause(reason);
+pub(super) fn signer_defer<'a>(failure: &Failure, reason: &'a str) -> Outcome<'a> {
+    let (backoff, cause) = signer_defer_cause(failure);
     Outcome::Defer {
         until: OffsetDateTime::now_utc() + time::Duration::seconds(backoff),
         reason,
@@ -177,8 +177,8 @@ pub(super) fn signer_defer(reason: &str) -> Outcome<'_> {
     }
 }
 
-fn signer_defer_cause(reason: &str) -> (i64, Defer) {
-    if reason.contains(STALE_NONCE) {
+fn signer_defer_cause(failure: &Failure) -> (i64, Defer) {
+    if failure.is_stale_nonce() {
         (STALE_NONCE_BACKOFF_SECS, Defer::StaleNonce)
     } else {
         (SIGNER_CONTENTION_BACKOFF_SECS, Defer::Signer)
@@ -356,18 +356,21 @@ mod tests {
 
     #[test]
     fn a_stale_nonce_is_told_apart_from_a_pool_jam() {
-        let outdated = "Error during transaction progress: The transaction is not valid: \
-                        Invalid transaction: Transaction is outdated";
+        use super::super::failure::Refusal;
+        use subxt::transactions::TransactionInvalid;
+
         assert_eq!(
-            signer_defer_cause(outdated),
+            signer_defer_cause(&Failure::Refused(Refusal::Invalid(
+                TransactionInvalid::Stale
+            ))),
             (STALE_NONCE_BACKOFF_SECS, Defer::StaleNonce)
         );
         assert_eq!(
-            signer_defer_cause("Priority is too low: (278 vs 278)"),
+            signer_defer_cause(&Failure::Refused(Refusal::TooLowPriority)),
             (SIGNER_CONTENTION_BACKOFF_SECS, Defer::Signer)
         );
         assert_eq!(
-            signer_defer_cause("finalization timed out"),
+            signer_defer_cause(&Failure::FinalizeTimeout),
             (SIGNER_CONTENTION_BACKOFF_SECS, Defer::Signer)
         );
     }

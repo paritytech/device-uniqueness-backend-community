@@ -825,7 +825,10 @@ Watch:
   without an attempt), `legacy`.
 - `dub_dotns_nonce_resync_total{cause}` and `dub_dotns_fenced_skip_total` —
   expected in small numbers; a steady climb of `no_verdict` means transactions
-  are being dropped from the pool.
+  are being dropped from the pool. `held` counts broadcasts the pool refused
+  although the runtime accepts them: it already holds that transaction, or
+  another at its nonce, so their rows wait for the sweep like an unanswered
+  broadcast, without counting toward the breaker.
 
 ## Writer rules
 

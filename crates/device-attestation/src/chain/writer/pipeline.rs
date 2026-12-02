@@ -22,9 +22,10 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use super::dotns::{mark, sign, Dotns, Signed, DOTNS_TX_MORTALITY_BLOCKS};
-use super::engine::{is_pool_refusal, shrinks_batch, Cx, Drain, FINALIZE_TIMEOUT};
+use super::engine::{Cx, Drain, FINALIZE_TIMEOUT};
 use super::error::{Op, WriterError};
 use super::events::{verdict, Verdict};
+use super::failure::{self, Failure, Refusal, Refused};
 use super::lane::{Defer, Lane as _, Outcome};
 use super::link::Link as _;
 use crate::chain::asset_hub::{AssetHub, RawEvents};
@@ -314,29 +315,42 @@ async fn wait_or_idle(
 /// How the pool first answered a broadcast.
 enum FirstStatus {
     Accepted(Box<Progress>, Option<Status>),
-    Refused(String),
+    /// Refused, and it cannot land: its rows are settled now.
+    Refused(String, Refusal),
+    /// Refused over a transaction the pool already holds, which may be this
+    /// very one: its rows wait for chain evidence, like an unknown fate. The
+    /// pool did answer, so the breaker does not count it.
+    Held(String),
+    /// No answer from the pool: its rows wait for chain evidence.
     Unknown(String),
 }
 
 impl FirstStatus {
+    fn refused(message: String, refusal: Refusal) -> Self {
+        if refusal.may_still_land() {
+            FirstStatus::Held(message)
+        } else {
+            FirstStatus::Refused(message, refusal)
+        }
+    }
+
     /// A submission that errored instead of answering with a status. The
     /// legacy RPC reports a pool refusal this way; a transport failure, or
-    /// anything else, leaves the transaction's fate unknown. See
-    /// [`is_pool_refusal`].
-    fn from_error(e: anyhow::Error) -> Self {
+    /// anything else, leaves the transaction's fate unknown.
+    async fn from_error(chain: &AssetHub, signed: &Signed, e: anyhow::Error) -> Self {
         let message = e.to_string();
-        if is_pool_refusal(&e) {
-            FirstStatus::Refused(message)
-        } else {
-            FirstStatus::Unknown(message)
+        let e = failure::typed(e, chain, signed.encoded()).await;
+        match e.downcast_ref::<Refused>() {
+            Some(refused) => FirstStatus::refused(message, refused.refusal.clone()),
+            None => FirstStatus::Unknown(message),
         }
     }
 }
 
-async fn first_status(signed: Signed) -> FirstStatus {
+async fn first_status(chain: &AssetHub, signed: &Signed) -> FirstStatus {
     let mut progress = match signed.submit_and_watch().await {
         Ok(progress) => progress,
-        Err(e) => return FirstStatus::from_error(e.into()),
+        Err(e) => return FirstStatus::from_error(chain, signed, e.into()).await,
     };
     match tokio::time::timeout(FIRST_STATUS, progress.next()).await {
         Err(_) => FirstStatus::Unknown(format!(
@@ -344,9 +358,14 @@ async fn first_status(signed: Signed) -> FirstStatus {
             FIRST_STATUS.as_secs()
         )),
         Ok(None) => FirstStatus::Unknown("status stream ended before the first status".into()),
-        Ok(Some(Err(e))) => FirstStatus::from_error(e.into()),
+        Ok(Some(Err(e))) => FirstStatus::from_error(chain, signed, e.into()).await,
         Ok(Some(Ok(status))) => match status {
-            TransactionStatus::Invalid { message } => FirstStatus::Refused(message),
+            // `transactionWatch_v1` reports every refusal this way, the pool's
+            // own included; revalidating says which it was.
+            TransactionStatus::Invalid { message } => FirstStatus::refused(
+                message,
+                failure::invalid_status(chain, signed.encoded()).await,
+            ),
             TransactionStatus::Error { message } | TransactionStatus::Dropped { message } => {
                 FirstStatus::Unknown(message)
             }
@@ -399,7 +418,7 @@ async fn broadcast(
     );
     let sent = Instant::now();
 
-    match first_status(signed).await {
+    match first_status(chain, &signed).await {
         FirstStatus::Accepted(progress, first) => {
             drain.nonce = Some(nonce + 1);
             drain.batch.succeeded();
@@ -431,10 +450,11 @@ async fn broadcast(
             }
             Ok(())
         }
-        FirstStatus::Refused(reason) => {
+        FirstStatus::Refused(reason, refusal) => {
             drain.nonce = None;
             close_breaker(&mut drain.pipe);
             metrics::counter!("dub_dotns_nonce_resync_total", "cause" => "refused").increment(1);
+            let failure = Failure::Refused(refusal);
             drain.fence = Some(tx_hash);
             let done = if let [(r, candidate)] = rows {
                 let observed = chain
@@ -442,14 +462,28 @@ async fn broadcast(
                     .await
                     .ok()
                     .flatten();
-                drain.settle(cx, r, *candidate, observed, &reason).await
+                drain
+                    .settle(cx, r, *candidate, observed, &failure, &reason)
+                    .await
             } else {
                 drain
-                    .retry_batch(cx, rows, &reason, shrinks_batch(&reason))
+                    .retry_batch(cx, rows, &reason, failure.shrinks_batch())
                     .await
             };
             drain.fence = None;
             done
+        }
+        FirstStatus::Held(reason) => {
+            drain.nonce = None;
+            close_breaker(&mut drain.pipe);
+            metrics::counter!("dub_dotns_nonce_resync_total", "cause" => "held").increment(1);
+            tracing::warn!(
+                tx = %tx_hash,
+                reason,
+                "dotns broadcast refused over a transaction the pool already holds; \
+                 its rows wait for chain evidence"
+            );
+            Ok(())
         }
         FirstStatus::Unknown(reason) => {
             drain.nonce = None;
@@ -699,14 +733,16 @@ async fn record_verdict(
                         .await
                         .ok()
                         .flatten();
-                    drain.settle(cx, r, *candidate, observed, &reason).await?;
+                    drain
+                        .settle(cx, r, *candidate, observed, &Failure::Other, &reason)
+                        .await?;
                 }
                 Ok(())
             }
             Verdict::Batch(Ok(items)) => drain.apply(cx, chain, rows, items).await,
             Verdict::Batch(Err(reason)) => {
                 drain
-                    .retry_batch(cx, rows, &reason, shrinks_batch(&reason))
+                    .retry_batch(cx, rows, &reason, Failure::Other.shrinks_batch())
                     .await
             }
         }

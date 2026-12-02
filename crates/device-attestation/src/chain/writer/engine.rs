@@ -23,13 +23,17 @@ use anyhow::Result;
 use chain_client::WriterSigner;
 use sqlx::PgPool;
 use subxt::{
-    client::OnlineClientAtBlockT, extrinsics::ExtrinsicEvents, metadata::ArcMetadata,
-    tx::TransactionProgress, utils::AccountId32,
+    client::OnlineClientAtBlockT,
+    extrinsics::ExtrinsicEvents,
+    metadata::ArcMetadata,
+    tx::{SubmittableTransaction, TransactionProgress},
+    utils::AccountId32,
 };
 use time::OffsetDateTime;
 
 use super::{
     error::{Op, WriterError},
+    failure::{self, Failure, FinalizeTimedOut, Revalidate},
     lane::{signer_defer, BatchLane, Defer, Gate, Lane, Outcome},
     link::Link as ChainLink,
 };
@@ -123,7 +127,26 @@ where
     };
     tokio::time::timeout(cx.finalize_timeout, watched)
         .await
-        .map_err(|_| anyhow::anyhow!(FINALIZE_TIMEOUT))?
+        .map_err(|_| anyhow::Error::new(FinalizeTimedOut))?
+}
+
+/// Submit `signed` and await its finalization, as [`finalize`]. A pool
+/// refusal comes back as a typed [`Refused`](super::failure::Refused), with
+/// the runtime's reason for it.
+pub(super) async fn submit_and_finalize<T, C>(
+    cx: &Cx<'_>,
+    chain: &impl Revalidate,
+    signed: &SubmittableTransaction<T, C>,
+) -> Result<(ExtrinsicEvents<T>, ArcMetadata)>
+where
+    T: subxt::Config,
+    C: OnlineClientAtBlockT<T>,
+{
+    let submitted = async { finalize(cx, signed.submit_and_watch().await?).await };
+    match submitted.await {
+        Ok(finalized) => Ok(finalized),
+        Err(e) => Err(failure::typed(e, chain, signed.encoded()).await),
+    }
 }
 
 /// A claimed row, before or after its candidate account is parsed.
@@ -459,13 +482,15 @@ impl<L: Lane> Drain<L> {
             }
             Err(e) => {
                 self.nonce = None;
+                let failure = Failure::of(&e);
                 let reason = e.to_string();
                 let observed = chain
                     .owner((r.full_username.as_str(), candidate))
                     .await
                     .ok()
                     .flatten();
-                self.settle(cx, r, candidate, observed, &reason).await
+                self.settle(cx, r, candidate, observed, &failure, &reason)
+                    .await
             }
         }
     }
@@ -502,7 +527,7 @@ impl<L: Lane> Drain<L> {
                 // Reset the cached nonce; re-fetch on the next attempt.
                 self.nonce = None;
                 let reason = e.to_string();
-                let shrink = !is_transport_failure(&e) && shrinks_batch(&reason);
+                let shrink = Failure::of(&e).shrinks_batch();
                 self.retry_batch(cx, rows, &reason, shrink).await
             }
         }
@@ -569,7 +594,9 @@ impl<L: Lane> Drain<L> {
                 continue;
             };
             let observed = owners.get(&r.full_username).copied();
-            self.settle(cx, r, *candidate, observed, &reason).await?;
+            // A batch item's own result is a dispatch error.
+            self.settle(cx, r, *candidate, observed, &Failure::Other, &reason)
+                .await?;
         }
         Ok(())
     }
@@ -582,9 +609,11 @@ impl<L: Lane> Drain<L> {
         r: &Reservation,
         candidate: [u8; 32],
         observed: Option<[u8; 32]>,
+        failure: &Failure,
         reason: &str,
     ) -> Result<(), WriterError> {
         match classify_submit_failure(
+            failure,
             reason,
             observed,
             candidate,
@@ -594,7 +623,7 @@ impl<L: Lane> Drain<L> {
             SubmitFailureAction::Assign => self.record(cx, r, Outcome::Landed).await,
             SubmitFailureAction::Park => self.record(cx, r, Outcome::Park(reason)).await,
             SubmitFailureAction::Retry => self.record(cx, r, Outcome::Retry(reason)).await,
-            SubmitFailureAction::Defer => self.record(cx, r, signer_defer(reason)).await,
+            SubmitFailureAction::Defer => self.record(cx, r, signer_defer(failure, reason)).await,
             SubmitFailureAction::Fail => {
                 self.record(cx, r, Outcome::Failed(&terminal_reason(reason)))
                     .await
@@ -810,74 +839,20 @@ pub(super) enum SubmitFailureAction {
 /// to the candidate, so the row is on chain and belongs in `ASSIGNED`.
 const ALREADY_REGISTERED: &str = "PeopleLite::AlreadyRegistered";
 
-const UNFUNDED_SIGNER: &str = "Inability to pay some fees";
-
 pub(super) const PARK_BACKOFF_SECS: i64 = 300;
-
-/// Node refusals that say *the signer's next nonce is contested* — or that we
-/// never got a verdict at all — not *this row is wrong*.
-///
-/// One writer signs every registration from one account, and the chain serves
-/// that account's transactions in strict nonce order. While an earlier
-/// transaction of ours is still waiting in a node's pool it owns that nonce:
-/// a replacement may only displace it by offering strictly higher priority, and
-/// we attach no tip, so every copy ties and every copy loses. Each row that
-/// reaches the writer next gets the identical refusal for a condition none of
-/// them caused.
-///
-/// Charging that to the row is the bug this list exists to close: eight rows
-/// once went `FAILED_TERMINAL` in three and a half minutes against a perfectly
-/// healthy chain, while the transaction they were queued behind was included
-/// minutes later. The whole-batch path already refuses to bill a shared fault
-/// to its rows; these make the single-row path agree.
-const SIGNER_CONTENTION: &[&str] = &[
-    // Pool: our own earlier transaction holds this nonce and ties on priority.
-    // Three phrasings of one refusal — the pool's own `TooLowPriority`, and the
-    // two wordings RPC servers wrap it in.
-    "Priority is too low",
-    "priority of the transaction is too low",
-    "too low priority",
-    // Pool: the identical transaction is already queued. Resubmitting cannot
-    // improve on that; waiting can. The legacy RPC says "Transaction Already
-    // Imported" and `transactionWatch_v1` "Transaction is already imported";
-    // matching is case-insensitive, so this covers both.
-    "already imported",
-    // Pool: the writer's own signature on the transaction does not check
-    // (`BadProof`). The row cannot cause this: the signatures it carries are
-    // checked by `PeopleLite` at dispatch and fail as `PeopleLite::` errors.
-    // What does cause it is the mortality the writer signed. Once a mortal
-    // transaction's 64 blocks have passed, the runtime reads its era as
-    // starting at a later block, whose hash is not the one signed, so an
-    // expired transaction is refused here and not as an ancient birth block.
-    // A birth block reorged off the best chain is refused the same way. The
-    // next pass signs afresh against the current head.
-    "Transaction has a bad signature",
-    // Pool: the block the transaction's mortality counts from is out of the
-    // node's reach (`AncientBirthBlock`). With a 64-block era this needs a
-    // birth block older than the chain keeps hashes for, so it is rare; an
-    // expired transaction shows up as a bad signature instead.
-    "Transaction has an ancient birth block",
-    // Transport, not verdict: the subscription or the socket died while the
-    // transaction was in flight. It may already be in a pool holding our nonce,
-    // so the row learns nothing from this and everything behind it is refused
-    // the same way. Defer and re-read against chain state on the next pass.
-    "chainHead_follow emitted 'stop' event during transaction submission",
-    "the connection was lost",
-];
 
 /// How long a row waits out a contested nonce. Long enough that a jam clears
 /// without the writer hammering the node, short enough that a lane recovers in
-/// one poll or two once the incumbent lands.
+/// one poll or two once the incumbent lands. See
+/// [`Failure::is_signer_contention`].
 ///
 /// Unlike a retry backoff this never escalates, because it is not a failure
 /// run: it is one shared condition, and every row behind it waits the same.
 pub(super) const SIGNER_CONTENTION_BACKOFF_SECS: i64 = 30;
 
-/// The node's refusal of a nonce *below* the signer's current one: the slot
-/// was already consumed, by one of our own transactions the nonce read did not
-/// see yet or by something else signing from the same account.
-pub(super) const STALE_NONCE: &str = "Transaction is outdated";
-
+/// How long a row waits out a stale nonce ([`Failure::is_stale_nonce`]):
+/// nothing is queued ahead of it, so the next pass re-reads the nonce and goes
+/// again.
 pub(super) const STALE_NONCE_BACKOFF_SECS: i64 = 6;
 
 /// What [`finalize`] says when `finalize_timeout` runs out.
@@ -890,137 +865,6 @@ pub(super) const STALE_NONCE_BACKOFF_SECS: i64 = 6;
 /// here is re-read against chain state on its next pass, so one that did land
 /// after the writer stopped watching is assigned rather than written off.
 pub(super) const FINALIZE_TIMEOUT: &str = "finalization timed out";
-
-/// The pool's refusal of an extrinsic too heavy or too long for a block
-/// (`InvalidTransaction::ExhaustsResources`): the one whole-batch failure that
-/// is about the batch's size.
-const EXHAUSTS_RESOURCES: &str = "Transaction would exhaust the block limits";
-
-/// Whether a failed batch submission should halve the lane's size. Yes when the
-/// pool said the batch is too big. No when the signer's nonce is held or spent
-/// elsewhere, or finalization was only slow: those fail the same at any size.
-/// Anything else halves, as before, so an unrecognised size limit still
-/// resolves itself.
-pub(super) fn shrinks_batch(reason: &str) -> bool {
-    reason.contains(EXHAUSTS_RESOURCES) || !is_signer_contention(reason)
-}
-
-/// Pool error codes of the node's JSON-RPC (`sc-rpc-api`'s `author` errors)
-/// that reject a transaction at validation, so it was never imported and can
-/// never land: 1010, invalid (fees, stale nonce, bad proof, ancient birth
-/// block, exhausted resources, …), and 1014, too low priority (a transaction of
-/// ours already holds this nonce and this one, tying on priority, was not
-/// imported).
-///
-/// 1013, `already imported`, is deliberately absent: it says an identical
-/// transaction *is* in the pool and may still land.
-const POOL_REFUSAL_CODES: &[i32] = &[1010, 1014];
-
-/// Whether a failed submission is the pool refusing the transaction, as
-/// opposed to an answer, or a lost connection, that leaves its fate unknown.
-///
-/// On the legacy RPC a refusal is the error of the submission itself, with one
-/// of [`POOL_REFUSAL_CODES`]; on the new one it is an `Invalid` status, which
-/// subxt hands over as an error when it ends the progress stream. A transport
-/// failure is never a refusal: after one, the transaction may well be in a
-/// pool. Anything not recognised here is not a refusal either.
-pub(super) fn is_pool_refusal(e: &anyhow::Error) -> bool {
-    use subxt::error::{
-        BackendError, ExtrinsicError, RpcError, TransactionProgressError, TransactionStatusError,
-    };
-    use subxt::rpcs::Error as Rpc;
-
-    let refusal = |b: &BackendError| {
-        matches!(
-            b,
-            BackendError::Rpc(RpcError::ClientError(Rpc::User(answer)))
-                if POOL_REFUSAL_CODES.contains(&answer.code)
-        )
-    };
-    !is_transport_failure(e)
-        && e.chain().any(|cause| {
-            if let Some(e) = cause.downcast_ref::<ExtrinsicError>() {
-                matches!(
-                    e,
-                    ExtrinsicError::ErrorSubmittingTransaction(b)
-                    | ExtrinsicError::TransactionStatusStreamError(b) if refusal(b)
-                )
-            } else if let Some(e) = cause.downcast_ref::<TransactionProgressError>() {
-                match e {
-                    TransactionProgressError::CannotGetNextProgressUpdate(b) => refusal(b),
-                    TransactionProgressError::TransactionStatusError(
-                        TransactionStatusError::Invalid(_),
-                    ) => true,
-                    _ => false,
-                }
-            } else if let Some(b) = cause.downcast_ref::<BackendError>() {
-                refusal(b)
-            } else {
-                false
-            }
-        })
-}
-
-/// Whether a failed submission lost its connection to the node rather than
-/// getting an answer from it.
-fn is_transport_failure(e: &anyhow::Error) -> bool {
-    use subxt::error::{
-        BackendError, ExtrinsicError, TransactionEventsError, TransactionProgressError,
-    };
-
-    e.chain().any(|cause| {
-        if let Some(e) = cause.downcast_ref::<ExtrinsicError>() {
-            match e {
-                ExtrinsicError::ErrorSubmittingTransaction(b)
-                | ExtrinsicError::TransactionStatusStreamError(b) => is_transport_backend(b),
-                ExtrinsicError::UnexpectedEndOfTransactionStatusStream => true,
-                _ => false,
-            }
-        } else if let Some(e) = cause.downcast_ref::<TransactionProgressError>() {
-            match e {
-                TransactionProgressError::CannotGetNextProgressUpdate(b) => is_transport_backend(b),
-                TransactionProgressError::UnexpectedEndOfTransactionStatusStream => true,
-                _ => false,
-            }
-        } else if let Some(e) = cause.downcast_ref::<TransactionEventsError>() {
-            match e {
-                TransactionEventsError::CannotFetchBlockBody { error, .. } => {
-                    is_transport_backend(error)
-                }
-                _ => false,
-            }
-        } else if let Some(b) = cause.downcast_ref::<BackendError>() {
-            is_transport_backend(b)
-        } else {
-            false
-        }
-    })
-}
-
-fn is_transport_backend(e: &subxt::error::BackendError) -> bool {
-    use subxt::{
-        error::{BackendError, RpcError},
-        rpcs::Error as Rpc,
-    };
-
-    match e {
-        BackendError::Rpc(RpcError::ClientError(Rpc::User(_))) => false,
-        BackendError::Rpc(RpcError::ClientError(
-            Rpc::Client(_) | Rpc::DisconnectedWillReconnect(_),
-        )) => true,
-        BackendError::Rpc(RpcError::SubscriptionDropped | RpcError::LimitReached) => true,
-        _ => false,
-    }
-}
-
-fn is_signer_contention(reason: &str) -> bool {
-    let lowered = reason.to_lowercase();
-    reason.contains(FINALIZE_TIMEOUT)
-        || reason.contains(STALE_NONCE)
-        || SIGNER_CONTENTION
-            .iter()
-            .any(|refusal| lowered.contains(&refusal.to_lowercase()))
-}
 
 /// The pallets whose dispatch errors are a verdict on the row itself.
 ///
@@ -1080,7 +924,11 @@ pub(super) fn terminal_reason(reason: &str) -> String {
     }
 }
 
+/// What to do with a row whose submission failed: `failure` is what the
+/// errors' types say, `reason` the text the row records, read only for a
+/// dispatch error's `Pallet::Error` name.
 pub(super) fn classify_submit_failure(
+    failure: &Failure,
     reason: &str,
     observed_owner: Option<[u8; 32]>,
     candidate: [u8; 32],
@@ -1089,9 +937,9 @@ pub(super) fn classify_submit_failure(
 ) -> SubmitFailureAction {
     if observed_owner == Some(candidate) || reason.contains(ALREADY_REGISTERED) {
         SubmitFailureAction::Assign
-    } else if reason.contains(UNFUNDED_SIGNER) || is_attester_condition(reason) {
+    } else if failure.is_unfunded_signer() || is_attester_condition(reason) {
         SubmitFailureAction::Park
-    } else if is_signer_contention(reason) {
+    } else if failure.is_signer_contention() {
         // Deliberately ahead of the max-attempts check: a row that has already
         // spent its budget on unrelated failures must still not die of somebody
         // else's traffic jam.
@@ -1105,70 +953,42 @@ pub(super) fn classify_submit_failure(
 
 #[cfg(test)]
 mod tests {
+    use subxt::transactions::TransactionInvalid;
+
+    use super::super::failure::Refusal;
     use super::*;
 
-    const UNFUNDED_ERROR: &str = "max attempts reached: Error during transaction progress: \
-         The transaction is not valid: Invalid transaction: Inability to pay some fees \
-         (e.g. account balance too low)";
+    /// A failure whose only verdict is its text: a dispatch error.
+    fn dispatch(
+        reason: &str,
+        observed: Option<[u8; 32]>,
+        candidate: [u8; 32],
+        completed: i32,
+        max: i32,
+    ) -> SubmitFailureAction {
+        classify_submit_failure(&Failure::Other, reason, observed, candidate, completed, max)
+    }
 
-    #[test]
-    fn pool_refusals_are_told_apart_from_an_unknown_fate() {
-        use subxt::{
-            error::{
-                BackendError, ExtrinsicError, RpcError, TransactionProgressError,
-                TransactionStatusError,
-            },
-            rpcs::{Error as Rpc, UserError},
-        };
+    /// A failure classified by its type alone; its text plays no part.
+    fn typed(
+        failure: Failure,
+        observed: Option<[u8; 32]>,
+        candidate: [u8; 32],
+        completed: i32,
+        max: i32,
+    ) -> SubmitFailureAction {
+        classify_submit_failure(
+            &failure,
+            "the node's own words",
+            observed,
+            candidate,
+            completed,
+            max,
+        )
+    }
 
-        let answered = |code: i32, message: &str| {
-            BackendError::from(Rpc::User(UserError {
-                code,
-                message: message.into(),
-                data: None,
-            }))
-        };
-        let refused = [
-            anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(answered(
-                1010,
-                "Invalid Transaction: Inability to pay some fees (e.g. account balance too low)",
-            ))),
-            anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(answered(
-                1010,
-                "Invalid Transaction: Transaction is outdated",
-            ))),
-            anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(answered(
-                1014,
-                "Priority is too low: (5 vs 5)",
-            ))),
-            anyhow::Error::from(TransactionProgressError::TransactionStatusError(
-                TransactionStatusError::Invalid("Inability to pay some fees".into()),
-            )),
-        ];
-        for e in &refused {
-            assert!(is_pool_refusal(e), "{e:#}");
-        }
-
-        let unknown = [
-            // An identical transaction is in the pool and may still land.
-            anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(answered(
-                1013,
-                "Transaction Already Imported",
-            ))),
-            anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(
-                BackendError::from(Rpc::DisconnectedWillReconnect("reset".into())),
-            )),
-            anyhow::Error::from(ExtrinsicError::UnexpectedEndOfTransactionStatusStream),
-            anyhow::Error::from(BackendError::Rpc(RpcError::SubscriptionDropped)),
-            anyhow::Error::from(TransactionProgressError::TransactionStatusError(
-                TransactionStatusError::Dropped("pool full".into()),
-            )),
-            // Only the node's typed answer counts, never the text of an error.
-            anyhow::anyhow!("{UNFUNDED_ERROR}"),
-        ];
-        for e in &unknown {
-            assert!(!is_pool_refusal(e), "{e:#}");
-        }
+    fn unfunded() -> Failure {
+        Failure::Refused(Refusal::Invalid(TransactionInvalid::Payment))
     }
 
     #[test]
@@ -1177,11 +997,11 @@ mod tests {
         let reason = "Rpc error: the node answered something unexpected";
 
         assert_eq!(
-            classify_submit_failure(reason, None, candidate, 1, 3),
+            dispatch(reason, None, candidate, 1, 3),
             SubmitFailureAction::Retry
         );
         assert_eq!(
-            classify_submit_failure(reason, None, candidate, 3, 3),
+            dispatch(reason, None, candidate, 3, 3),
             SubmitFailureAction::Fail
         );
     }
@@ -1204,7 +1024,7 @@ mod tests {
         ] {
             for reason in [error.to_string(), format!("proxied call failed: {error}")] {
                 assert_eq!(
-                    classify_submit_failure(&reason, None, candidate, 1, 8),
+                    dispatch(&reason, None, candidate, 1, 8),
                     SubmitFailureAction::Fail,
                     "{reason} should fail on the first pass"
                 );
@@ -1225,13 +1045,13 @@ mod tests {
             let reason = format!("proxied call failed: {error}");
             for completed in [1, 8, 99] {
                 assert_eq!(
-                    classify_submit_failure(&reason, None, candidate, completed, 8),
+                    dispatch(&reason, None, candidate, completed, 8),
                     SubmitFailureAction::Park,
                     "{error} is not the row's fault (attempt {completed})"
                 );
             }
             assert_eq!(
-                classify_submit_failure(&reason, Some(candidate), candidate, 99, 8),
+                dispatch(&reason, Some(candidate), candidate, 99, 8),
                 SubmitFailureAction::Assign,
                 "a row the chain shows as landed is landed"
             );
@@ -1249,7 +1069,7 @@ mod tests {
             "Utility::TooManyCalls",
         ] {
             assert_eq!(
-                classify_submit_failure(reason, None, candidate, 1, 8),
+                dispatch(reason, None, candidate, 1, 8),
                 SubmitFailureAction::Retry,
                 "{reason} is not a verdict on the row"
             );
@@ -1261,15 +1081,15 @@ mod tests {
         let candidate = [7; 32];
 
         assert_eq!(
-            classify_submit_failure(UNFUNDED_ERROR, None, candidate, 1, 3),
+            typed(unfunded(), None, candidate, 1, 3),
             SubmitFailureAction::Park
         );
         assert_eq!(
-            classify_submit_failure(UNFUNDED_ERROR, None, candidate, 99, 3),
+            typed(unfunded(), None, candidate, 99, 3),
             SubmitFailureAction::Park
         );
         assert_eq!(
-            classify_submit_failure(UNFUNDED_ERROR, Some(candidate), candidate, 99, 3),
+            typed(unfunded(), Some(candidate), candidate, 99, 3),
             SubmitFailureAction::Assign
         );
     }
@@ -1280,15 +1100,15 @@ mod tests {
         let reason = "proxied call failed: Resources::UsernameReservationTaken";
 
         assert_eq!(
-            classify_submit_failure(reason, None, candidate, 1, 8),
+            dispatch(reason, None, candidate, 1, 8),
             SubmitFailureAction::Fail
         );
         assert_eq!(
-            classify_submit_failure(reason, Some(candidate), candidate, 1, 8),
+            dispatch(reason, Some(candidate), candidate, 1, 8),
             SubmitFailureAction::Assign
         );
         assert_eq!(
-            classify_submit_failure(
+            dispatch(
                 "proxied call failed: Proxy::Whatever",
                 None,
                 candidate,
@@ -1312,7 +1132,7 @@ mod tests {
         ] {
             let reason = format!("proxied call failed: {error}");
             assert_eq!(
-                classify_submit_failure(&reason, None, candidate, 1, 8),
+                dispatch(&reason, None, candidate, 1, 8),
                 SubmitFailureAction::Fail,
                 "{error} should not be retried"
             );
@@ -1329,7 +1149,7 @@ mod tests {
         // Only `Resources`' queue bounds the reservation leg.
         let candidate = [7; 32];
         assert_eq!(
-            classify_submit_failure(
+            dispatch(
                 "proxied call failed: DotnsGateway::QueueFull",
                 None,
                 candidate,
@@ -1352,15 +1172,15 @@ mod tests {
         let candidate = [7; 32];
 
         assert_eq!(
-            classify_submit_failure("finalization timed out", Some(candidate), candidate, 1, 3),
+            typed(Failure::FinalizeTimeout, Some(candidate), candidate, 1, 3),
             SubmitFailureAction::Assign
         );
         assert_eq!(
-            classify_submit_failure(ALREADY_REGISTERED, None, candidate, 1, 3),
+            dispatch(ALREADY_REGISTERED, None, candidate, 1, 3),
             SubmitFailureAction::Assign
         );
         assert_eq!(
-            classify_submit_failure("dispatch failed", Some([8; 32]), candidate, 1, 3),
+            dispatch("dispatch failed", Some([8; 32]), candidate, 1, 3),
             SubmitFailureAction::Retry
         );
     }
@@ -1368,26 +1188,26 @@ mod tests {
     /// The refusal that killed eight rows in three and a half minutes against a
     /// healthy chain: the writer's own earlier transaction held the nonce, and
     /// every row queued behind it was billed for the wait.
-    const CONTESTED_NONCE: &str = "Error during transaction progress: The transaction is not \
-         valid: Invalid transaction: priority of the transaction is too low \
-         (pool 278 > current 278)";
+    fn contested_nonce() -> Failure {
+        Failure::Refused(Refusal::TooLowPriority)
+    }
 
     #[test]
     fn a_contested_nonce_defers_and_never_becomes_terminal() {
         let candidate = [7; 32];
 
         assert_eq!(
-            classify_submit_failure(CONTESTED_NONCE, None, candidate, 1, 8),
+            typed(contested_nonce(), None, candidate, 1, 8),
             SubmitFailureAction::Defer
         );
         // The point of the fix: a row out of attempts still may not die of a
         // queue it did not cause.
         assert_eq!(
-            classify_submit_failure(CONTESTED_NONCE, None, candidate, 8, 8),
+            typed(contested_nonce(), None, candidate, 8, 8),
             SubmitFailureAction::Defer
         );
         assert_eq!(
-            classify_submit_failure(CONTESTED_NONCE, Some(candidate), candidate, 99, 8),
+            typed(contested_nonce(), Some(candidate), candidate, 99, 8),
             SubmitFailureAction::Assign
         );
     }
@@ -1395,15 +1215,20 @@ mod tests {
     #[test]
     fn every_signer_wide_refusal_defers_rather_than_spending_the_row() {
         let candidate = [7; 32];
-        for refusal in SIGNER_CONTENTION
-            .iter()
-            .chain([&FINALIZE_TIMEOUT, &STALE_NONCE])
-        {
-            let reason = format!("Error during transaction progress: {refusal}");
+        for failure in [
+            Failure::Transport,
+            Failure::FinalizeTimeout,
+            Failure::Refused(Refusal::AlreadyImported),
+            Failure::Refused(Refusal::TooLowPriority),
+            Failure::Refused(Refusal::Held),
+            Failure::Refused(Refusal::Invalid(TransactionInvalid::Stale)),
+            Failure::Refused(Refusal::Invalid(TransactionInvalid::BadProof)),
+            Failure::Refused(Refusal::Invalid(TransactionInvalid::AncientBirthBlock)),
+        ] {
             assert_eq!(
-                classify_submit_failure(&reason, None, candidate, 8, 8),
+                typed(failure.clone(), None, candidate, 8, 8),
                 SubmitFailureAction::Defer,
-                "{refusal} belongs to the signer, not the row"
+                "{failure:?} belongs to the signer, not the row"
             );
         }
     }
@@ -1415,11 +1240,11 @@ mod tests {
         // later landed into `FAILED_TERMINAL` liars.
         let candidate = [7; 32];
         assert_eq!(
-            classify_submit_failure(FINALIZE_TIMEOUT, None, candidate, 1, 3),
+            typed(Failure::FinalizeTimeout, None, candidate, 1, 3),
             SubmitFailureAction::Defer
         );
         assert_eq!(
-            classify_submit_failure(FINALIZE_TIMEOUT, None, candidate, 3, 3),
+            typed(Failure::FinalizeTimeout, None, candidate, 3, 3),
             SubmitFailureAction::Defer
         );
     }
@@ -1429,7 +1254,7 @@ mod tests {
         // The guard on the deferral: only signer-wide refusals skip the budget.
         let candidate = [7; 32];
         assert_eq!(
-            classify_submit_failure(
+            dispatch(
                 "Rpc error: the node answered something unexpected",
                 None,
                 candidate,
@@ -1438,72 +1263,40 @@ mod tests {
             ),
             SubmitFailureAction::Fail
         );
-        assert!(!is_signer_contention("Resources::QueueFull"));
-    }
-
-    #[test]
-    fn an_already_imported_refusal_is_the_signers_in_either_wording() {
-        assert!(is_signer_contention("Transaction Already Imported"));
-        assert!(is_signer_contention(
-            "Transaction is invalid: Transaction is already imported"
-        ));
-    }
-
-    #[test]
-    fn only_a_size_related_batch_failure_shrinks_the_lane() {
-        assert!(shrinks_batch(
-            "Transaction is invalid: Invalid transaction: \
-             Transaction would exhaust the block limits"
-        ));
-        assert!(!shrinks_batch(&format!("tx error: {STALE_NONCE}")));
-        assert!(!shrinks_batch(FINALIZE_TIMEOUT));
-        assert!(!shrinks_batch("Priority is too low: (278 vs 278)"));
-        assert!(
-            shrinks_batch("an error nothing above recognises"),
-            "an unrecognised failure halves, so an unknown size limit still resolves"
-        );
-    }
-
-    #[test]
-    fn a_lost_connection_never_shrinks_the_lane() {
-        use subxt::{
-            error::{BackendError, ExtrinsicError, RpcError, TransactionProgressError},
-            rpcs::{Error as Rpc, UserError},
-        };
-
-        let dropped = || BackendError::from(Rpc::DisconnectedWillReconnect("reset".into()));
-        let timed_out = || BackendError::from(Rpc::Client("request timeout".into()));
-        let lost = [
-            anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(timed_out())),
-            anyhow::Error::from(ExtrinsicError::TransactionStatusStreamError(dropped())),
-            anyhow::Error::from(ExtrinsicError::UnexpectedEndOfTransactionStatusStream),
-            anyhow::Error::from(TransactionProgressError::CannotGetNextProgressUpdate(
-                dropped(),
-            )),
-            anyhow::Error::from(BackendError::Rpc(RpcError::SubscriptionDropped))
-                .context("submitting the batch"),
-        ];
-        for e in &lost {
-            assert!(is_transport_failure(e), "{e:#}");
+        for failure in [
+            Failure::Refused(Refusal::Unexplained),
+            Failure::Refused(Refusal::Invalid(TransactionInvalid::Future)),
+            Failure::Refused(Refusal::Invalid(TransactionInvalid::ExhaustsResources)),
+        ] {
+            assert_eq!(
+                typed(failure.clone(), None, candidate, 8, 8),
+                SubmitFailureAction::Fail,
+                "{failure:?} is not the signer's"
+            );
         }
+    }
 
-        // The node's own JSON-RPC answer, where pool refusals arrive.
-        let refused = anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(
-            BackendError::from(Rpc::User(UserError {
-                code: 1010,
-                message: format!("Invalid Transaction: {EXHAUSTS_RESOURCES}"),
-                data: None,
-            })),
-        ));
-        assert!(!is_transport_failure(&refused));
-        assert!(shrinks_batch(&refused.to_string()));
-        assert!(!is_transport_failure(&anyhow::anyhow!("anything else")));
+    #[test]
+    fn a_pool_refusal_never_reads_as_a_dispatch_error() {
+        // A refusal is the signer's whatever its text says: the rules on a
+        // dispatch error's name do not fail a row the pool only turned away.
+        assert_eq!(
+            classify_submit_failure(
+                &contested_nonce(),
+                "PeopleLite::InvalidAttestationSignature",
+                None,
+                [7; 32],
+                1,
+                8
+            ),
+            SubmitFailureAction::Defer
+        );
     }
 
     #[test]
     fn rendered_already_registered_still_assigns() {
         assert_eq!(
-            classify_submit_failure(
+            dispatch(
                 "proxied call failed: PeopleLite::AlreadyRegistered",
                 None,
                 [7; 32],
@@ -1513,7 +1306,7 @@ mod tests {
             SubmitFailureAction::Assign
         );
         assert_eq!(
-            classify_submit_failure(
+            dispatch(
                 "proxied call failed: DotnsGateway::AlreadyRegistered",
                 None,
                 [7; 32],

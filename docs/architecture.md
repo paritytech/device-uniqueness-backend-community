@@ -321,12 +321,22 @@ Operational invariants an agent must respect when touching the code.
   of the batch itself re-queues the set as `RETRY_AFTER` at an **unchanged** `attempt`, on one shared
   backoff. Only per-item failures spend a row's attempt budget. Without this, eight flapping-RPC
   passes would send a whole claimed set to `FAILED_TERMINAL` for a fault no row caused.
+- **A failed submission is classified by its type, never its text.** The writer reads subxt's
+  typed errors: a lost connection or a dropped subscription is transport; a finalization that
+  outlasts `CHAIN_WRITER_FINALIZE_SECS` is its own case; a pool refusal is the node's answer. For a
+  refusal it asks the runtime why, validating the same bytes again at the best block the pool
+  judges by (`TaggedTransactionQueue`), and gets subxt's `TransactionInvalid` (`Payment`, `Stale`,
+  `BadProof`, `ExhaustsResources`, …). A refusal the runtime does *not* share means the pool
+  turned the transaction away over one it already holds — the identical transaction, or another
+  of ours at that nonce. `transactionWatch_v1` reports both the same way, so the writer treats the
+  transaction as one that may still land. The legacy RPC's pool codes (1013 already imported,
+  1014 too low priority) are read as codes. Only a dispatch error is still read by name
+  (`Pallet::Error`), since the classification rules below are written against those names.
 - **The batch-size ceiling is a maximum, not a fixed claim size, and each lane has its own.** Each lane holds an adaptive
   size (AIMD, `chain_client::settle_batch_size`): halved when a batch is refused as too big
-  (`Transaction would exhaust the block limits`) or fails for a reason the writer does not recognise
+  (`InvalidTransaction::ExhaustsResources`) or fails for a reason the writer does not recognise
   (floor 1), but not when the failure would repeat at any size — a read before submission, a nonce
-  held or already spent, a finalization timeout, a lost connection to the node (recognised from
-  the subxt error type, not its text). It grows by
+  held or already spent, a finalization timeout, a lost connection to the node. It grows by
   one per successful submission, capped at the configured value and at one below the smallest size
   known to have failed — the lane re-probes that size only after a long clean run, so a chain that
   rejects every batch of two or more converges on 1 instead of alternating forever. The two lanes size independently,
@@ -469,7 +479,7 @@ Operational invariants an agent must respect when touching the code.
   is `EXPIRED`: terminal, never retried. A future-dated one is *deferred* behind
   `dotns_not_before` without spending an attempt — the clock resolves it, so failing it would kill
   a row that was always going to succeed. **A signer that cannot pay is deferred on the same
-  reasoning**: `Inability to pay some fees` is rejected at validation, so it enters no block, spends
+  reasoning**: `InvalidTransaction::Payment` is rejected at validation, so it enters no block, spends
   no fee and says nothing about the row. It *parks* — re-queued at an unchanged attempt, never
   counted toward `CHAIN_WRITER_MAX_ATTEMPTS`, never terminal however long the outage runs. The
   budget exists to stop a bad row retrying forever; a funding gap is not a bad row, and burning

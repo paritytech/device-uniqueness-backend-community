@@ -77,6 +77,36 @@ struct State {
     stalled_bodies: HashSet<u64>,
     /// Whether reading the finalized head answers with an error.
     finalized_head_fails: bool,
+    /// What `TaggedTransactionQueue_validate_transaction` answers.
+    validity: Validity,
+}
+
+/// The runtime's verdict on any transaction it is asked to validate.
+#[derive(Clone, Copy)]
+enum Validity {
+    /// Invalid, with this `InvalidTransaction` variant index: 1 is
+    /// `Payment`, 3 is `Stale`.
+    Invalid(u8),
+    Valid,
+}
+
+impl Validity {
+    /// The runtime API's SCALE answer: a `TransactionValidity`.
+    fn encode(self) -> Vec<u8> {
+        match self {
+            Validity::Invalid(index) => vec![1, 0, index],
+            Validity::Valid => {
+                let valid = (
+                    0_u64,
+                    Vec::<Vec<u8>>::new(),
+                    Vec::<Vec<u8>>::new(),
+                    64_u64,
+                    true,
+                );
+                [vec![0], valid.encode()].concat()
+            }
+        }
+    }
 }
 
 impl State {
@@ -93,6 +123,7 @@ impl State {
             failing_bodies: HashSet::new(),
             stalled_bodies: HashSet::new(),
             finalized_head_fails: false,
+            validity: Validity::Invalid(3),
         }
     }
 }
@@ -262,13 +293,18 @@ async fn scripted_chain(state: Arc<Mutex<State>>) -> AssetHub {
             }
         }
     };
+    let s = state.clone();
     let state_call = move |params| {
         let method: Option<String> = param(&params, 0);
+        let validity = s.lock().unwrap().validity;
         async move {
             match method.as_deref() {
                 Some("Core_version") => Ok(MockJson(hex_of(&runtime_version()))),
                 // Read by subxt while signing; the writer's own nonce wins.
                 Some("AccountNonceApi_account_nonce") => Ok(MockJson(hex_of(&0_u32.encode()))),
+                Some("TaggedTransactionQueue_validate_transaction") => {
+                    Ok(MockJson(hex_of(&validity.encode())))
+                }
                 _ => Err(subxt_rpcs::Error::User(
                     subxt_rpcs::UserError::method_not_found(),
                 )),
@@ -843,8 +879,10 @@ async fn an_unanswered_broadcast_that_landed_is_found_by_the_sweep() {
     f.clean_up().await;
 }
 
-/// The pool's own refusal is an answer: the row is settled at once and the
-/// breaker does not count it. A broadcast nobody answers is not: its row waits.
+/// The pool's own refusal is an answer: the runtime, asked again at the best
+/// block, says why, and the row is settled by that reason at once. The breaker
+/// does not count it. A broadcast nobody answers is not an answer: its row
+/// waits.
 #[tokio::test]
 #[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
 async fn a_pool_refusal_is_told_apart_from_an_unanswered_broadcast() {
@@ -852,13 +890,65 @@ async fn a_pool_refusal_is_told_apart_from_an_unanswered_broadcast() {
     let cx = f.cx(Duration::from_secs(10));
     let mut drain = Fixture::drain(4);
 
+    // The runtime calls it stale: the signer's condition, so no attempt.
     f.broadcast(&mut drain, &cx, 0).await;
     assert_eq!(drain.pipe.unknown_run, 0, "a refusal is an answer");
-    assert_ne!(f.status(0).await.0, SUBMITTING, "settled from the refusal");
+    assert_eq!(
+        f.status(0).await,
+        status(RETRY_AFTER, 0),
+        "settled from the runtime's reason, a stale nonce, without an attempt"
+    );
 
     f.broadcast(&mut drain, &cx, 1).await;
     assert_eq!(drain.pipe.unknown_run, 1);
     assert_eq!(f.status(1).await.0, SUBMITTING, "waits for chain evidence");
+    f.clean_up().await;
+}
+
+/// A refusal the runtime does not share: valid at the best block, so the pool
+/// turned it away over a transaction it already holds, which may be this one.
+/// Its row waits for chain evidence, and the breaker does not count it.
+#[tokio::test]
+#[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
+async fn a_refusal_the_runtime_accepts_waits_for_chain_evidence() {
+    let f = Fixture::new("held", 1, [Fate::Refused]).await;
+    f.state.lock().unwrap().validity = Validity::Valid;
+    let cx = f.cx(Duration::from_secs(10));
+    let mut drain = Fixture::drain(4);
+
+    f.broadcast(&mut drain, &cx, 0).await;
+    assert_eq!(drain.pipe.unknown_run, 0, "the pool answered");
+    assert_eq!(drain.nonce, None, "the nonce is re-read");
+    assert!(drain.pipe.is_quiet(), "nothing to watch");
+    assert_eq!(
+        f.status(0).await,
+        status(SUBMITTING, 1),
+        "waits for evidence"
+    );
+
+    // It never landed: released once decided, without an attempt.
+    f.chain_at(80, 0);
+    f.sweep_until_released(&mut drain, &cx, 0, 3).await;
+    assert_eq!(f.status(0).await, status(RETRY_AFTER, 0));
+    f.clean_up().await;
+}
+
+/// A refusal over fees parks the row: the signer cannot pay, which no retry of
+/// the row fixes.
+#[tokio::test]
+#[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
+async fn an_unfunded_signer_parks_the_row() {
+    let f = Fixture::new("unfunded", 1, [Fate::Refused]).await;
+    f.state.lock().unwrap().validity = Validity::Invalid(1);
+    let cx = f.cx(Duration::from_secs(10));
+    let mut drain = Fixture::drain(4);
+
+    f.broadcast(&mut drain, &cx, 0).await;
+    assert_eq!(
+        f.status(0).await,
+        status(RETRY_AFTER, 0),
+        "parked at an unchanged attempt"
+    );
     f.clean_up().await;
 }
 

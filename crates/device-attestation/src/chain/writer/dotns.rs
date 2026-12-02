@@ -11,7 +11,7 @@ use subxt::{
 use time::OffsetDateTime;
 
 use super::{
-    engine::{finalize, parse_candidate, Cx, Drain, PARK_BACKOFF_SECS},
+    engine::{parse_candidate, submit_and_finalize, Cx, Drain, PARK_BACKOFF_SECS},
     error::{Op, WriterError},
     events::{check_proxied_call, item_results},
     lane::{observe_defer, park_until, row_backoff, Gate, Lane, Outcome},
@@ -214,7 +214,7 @@ impl Lane for Dotns {
             "submitting dotns reservation"
         );
 
-        let (events, metadata) = finalize(cx, signed.submit_and_watch().await?).await?;
+        let (events, metadata) = submit_and_finalize(cx, chain, &signed).await?;
         check_proxied_call(&events, &metadata)
     }
 
@@ -238,7 +238,7 @@ impl Lane for Dotns {
         metrics::histogram!("dub_chain_batch_items", "lane" => Self::NAME)
             .record(rows.len() as f64);
 
-        let (events, metadata) = finalize(cx, signed.submit_and_watch().await?).await?;
+        let (events, metadata) = submit_and_finalize(cx, chain, &signed).await?;
         check_proxied_call(&events, &metadata)?;
         item_results(&events, &metadata)
     }

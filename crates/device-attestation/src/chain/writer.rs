@@ -15,6 +15,7 @@ mod dotns;
 mod engine;
 mod error;
 mod events;
+mod failure;
 #[cfg(test)]
 mod fixtures;
 mod lane;

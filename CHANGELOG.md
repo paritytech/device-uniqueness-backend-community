@@ -57,6 +57,18 @@ plan that rotation with the app teams. Local checkouts run `just dev-secrets`.
   connection to the node (a dropped or reconnecting connection, a request
   timeout, an ended status stream), which would fail the same way at any size.
   Those still back off.
+- **The writer reads why a submission failed from subxt's types, not its
+  text.** A pool refusal is validated again at the best block
+  (`TaggedTransactionQueue`), and the runtime's `TransactionInvalid` decides
+  what happens to the row: `Payment` parks, `Stale`, `BadProof` and
+  `AncientBirthBlock` defer without an attempt, `ExhaustsResources` halves the
+  batch. A refusal the runtime does not share means the pool already holds the
+  transaction or another at its nonce; it defers too, and on the pipelined
+  dotNS lane its rows wait for chain evidence, since the held copy may land
+  (`dub_dotns_nonce_resync_total{cause="held"}`). The legacy RPC's pool codes
+  1013 and 1014 are read as codes, and lost connections from subxt's error
+  types. Rows record the node's own words as before. Only dispatch errors are
+  still matched by `Pallet::Error` name.
 - **The dotNS lane is pipelined.** Up to `CHAIN_WRITER_DOTNS_IN_FLIGHT`
   Asset Hub transactions wait for inclusion at once, on consecutive nonces,
   each followed to finality; a slot frees when its transaction is in a best

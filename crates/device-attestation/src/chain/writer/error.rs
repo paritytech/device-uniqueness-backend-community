@@ -92,6 +92,7 @@ mod tests {
     #[test]
     fn no_lease_lost_message_reads_as_a_chain_refusal() {
         use super::super::engine::{classify_submit_failure, SubmitFailureAction};
+        use super::super::failure::Failure;
 
         for op in [
             Op::Landing,
@@ -105,9 +106,10 @@ mod tests {
             Op::Finalizing,
             Op::Renewing,
         ] {
-            let rendered = WriterError::LeaseLost(op).to_string();
+            let error = anyhow::Error::from(WriterError::LeaseLost(op));
+            let rendered = error.to_string();
             assert_eq!(
-                classify_submit_failure(&rendered, None, [7; 32], 1, 8),
+                classify_submit_failure(&Failure::of(&error), &rendered, None, [7; 32], 1, 8),
                 SubmitFailureAction::Retry,
                 "{op} must not classify as anything special: {rendered}"
             );
