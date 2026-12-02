@@ -8,6 +8,8 @@ Pre-1.0, a breaking change bumps the **minor**. Pin an exact `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-02
+
 Runtime versions this release targets:
 
 | build      | People runtime      | spec_version |
@@ -25,8 +27,27 @@ relay's `static-auth-secret` against the old placeholders): the new release
 refuses to boot on them, and rotating the JWT seed logs every client out, so
 plan that rotation with the app teams. Local checkouts run `just dev-secrets`.
 
+`username-indexer` (and `all-in-one`) now reads Asset Hub instead of People:
+set `ASSET_HUB_RPC_URL` for it before upgrading. Its first boot rebuilds the
+search projection from Asset Hub. Migration `0014` runs on first boot, after
+which a 0.9.x binary will not start against the database: take a snapshot
+first if you need a way back. Deploy this release before the
+`DotnsGateway` limits runtime (individuality-community#253) is enacted; see
+the dotNS entries below.
+
 ### Changed
 
+- **`username-indexer` reads Asset Hub instead of People, and needs
+  `ASSET_HUB_RPC_URL` in place of `PEOPLE_RPC_URL`.** It projects
+  `DotnsGateway::AccountNames`, which holds every device name with its chat
+  key, and follows the gateway's `NameReserved` / `NameRegistered` events,
+  since People's `Resources` stops keeping usernames
+  (paritytech/individuality-community#129). The first boot against an existing
+  database rebuilds the projection from Asset Hub (the genesis differs).
+  Accounts still render with the People SS58 prefix. An account with no device-name
+  label or no chat key is skipped, and a username that reached People but never
+  Asset Hub is no longer searchable. Set `ASSET_HUB_RPC_URL` for
+  `username-indexer` (and `all-in-one`) before upgrading.
 - **The dotNS lane reads the gateway limits from wherever the runtime keeps
   them, on every pass.** individuality-community#253 moves `DotnsGateway`'s
   validity window, future-skew bound and contract-call weight from constants
@@ -219,17 +240,6 @@ indexer still reads People and needs a later release once that runtime ships.
 
 ### Changed
 
-- **`username-indexer` reads Asset Hub instead of People, and needs
-  `ASSET_HUB_RPC_URL` in place of `PEOPLE_RPC_URL`.** It projects
-  `DotnsGateway::AccountNames`, which holds every device name with its chat
-  key, and follows the gateway's `NameReserved` / `NameRegistered` events,
-  since People's `Resources` stops keeping usernames
-  (paritytech/individuality-community#129). The first boot against an existing
-  database rebuilds the projection from Asset Hub (the genesis differs).
-  Accounts still render with the People SS58 prefix. An account with no device-name
-  label or no chat key is skipped, and a username that reached People but never
-  Asset Hub is no longer searchable. Set `ASSET_HUB_RPC_URL` for
-  `username-indexer` (and `all-in-one`) before upgrading.
 - **The reserved personhood name is checked on the dotNS contracts.** Intake
   answers `409` and availability reports `EXHAUSTED` when the bare name exists
   on `DotnsRegistrar`, holds a live grant on the dotNS name whitelist, or its
@@ -978,7 +988,8 @@ same build:
   the literal placeholder `<base64-secret>`, and `turn-api` refuses to boot on
   invalid base64 — so the documented quickstart crash-looped one service.
 
-[Unreleased]: https://github.com/paritytech/device-uniqueness-backend-community/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/paritytech/device-uniqueness-backend-community/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.10.0
 [0.9.0]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.9.0
 [0.8.2]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.8.2
 [0.8.1]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.8.1

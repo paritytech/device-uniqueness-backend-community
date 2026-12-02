@@ -47,7 +47,7 @@ pub fn merge(app: Router) -> Router {
     responses(
         (status = 200, description = "Build of the serving process.", body = BuildInfo,
          example = json!({
-             "version": "0.9.0",
+             "version": "0.10.0",
              "commit": "7ae2f64d0c3e4b5a8f9e1d2c3b4a5f6e7d8c9b0a",
              "network": "testnet"
          }))
