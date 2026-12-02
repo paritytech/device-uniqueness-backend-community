@@ -206,10 +206,11 @@ jobs:
           PINNED_TESTNET: ${{ steps.image.outputs.pinned_testnet }}
           PINNED_POLKADOT: ${{ steps.image.outputs.pinned_polkadot }}
         run: |
-          # One bundle per network. They differ in four places: the image tag
+          # One bundle per network. They differ in five places: the image tag
           # they pin, DUB_NETWORK, COMPOSE_PROFILES — `polkadot` has no
           # invite-tickets roles, so starting that profile against its image
-          # would crash-loop three services — and the chain endpoints. The
+          # would crash-loop three services — the chain endpoints, and the
+          # People SS58 prefix the indexer renders accounts with. The
           # testnet bundle keeps the repository's paseo-next-v2 defaults; the
           # polkadot one must point at polkadot-test, or its binary signs
           # against a runtime whose metadata it was not built for.
@@ -217,12 +218,13 @@ jobs:
             case "$network" in
               testnet)
                 pinned="$PINNED_TESTNET"; profiles='invite-tickets'
-                people_rpc=''; asset_hub_rpc=''
+                people_rpc=''; asset_hub_rpc=''; ss58_prefix=42
                 ;;
               polkadot)
                 pinned="$PINNED_POLKADOT"; profiles=''
                 people_rpc='wss://polkadot-test.substrate.dev/people'
                 asset_hub_rpc='wss://polkadot-test.substrate.dev/asset-hub'
+                ss58_prefix=0
                 ;;
             esac
 
@@ -260,12 +262,15 @@ jobs:
                 -e "s|^CHAIN_WRITER_SIGNER_SURI=.*|CHAIN_WRITER_SIGNER_SURI=|" \
                 -e "s|^INVITE_INVITER_SIGNER_SURI=.*|INVITE_INVITER_SIGNER_SURI=|" \
                 -e "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=$profiles|" \
+                -e "s|^PEOPLE_SS58_PREFIX=.*|PEOPLE_SS58_PREFIX=$ss58_prefix|" \
                 "${endpoints[@]}" \
                 .env.example > "$out/.env.example"
             grep -qE "^DUB_NETWORK=$network\$" "$out/.env.example" ||
               { echo "::error::the $network bundle's .env.example does not name its network"; exit 1; }
             grep -qE "^COMPOSE_PROFILES=$profiles\$" "$out/.env.example" ||
               { echo "::error::the $network bundle's .env.example has the wrong COMPOSE_PROFILES"; exit 1; }
+            grep -qxF "PEOPLE_SS58_PREFIX=$ss58_prefix" "$out/.env.example" ||
+              { echo "::error::the $network bundle's .env.example has the wrong PEOPLE_SS58_PREFIX"; exit 1; }
             if [ -n "$people_rpc" ]; then
               grep -qxF "PEOPLE_RPC_URL=$people_rpc" "$out/.env.example" &&
                 grep -qxF "ASSET_HUB_RPC_URL=$asset_hub_rpc" "$out/.env.example" ||

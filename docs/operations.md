@@ -136,6 +136,7 @@ The values you must decide, at minimum:
 | `ENV_ID` | This environment's name; suffixes every network alias. |
 | `PEOPLE_RPC_URL` | People Chain RPC. **Required**, with no built-in default: every role that reaches the chain refuses to boot without it. Must be a **full** node serving the legacy `state_queryStorageAt` — see the availability failure mode below. |
 | `ASSET_HUB_RPC_URL` | Asset Hub RPC. **Required**, with no built-in default, by `device-attestation-api` (reads `LiteLabelOwner` for availability and the digit choice), the writer (submits `reserve_name`) and `username-indexer` (projects `DotnsGateway::AccountNames`; it has no `PEOPLE_RPC_URL`). Same `state_queryStorageAt` requirement. **Must name the same network as `PEOPLE_RPC_URL`** — a split pair claims labels on the wrong chain, unrecoverably. |
+| `PEOPLE_SS58_PREFIX` | The People Chain's SS58 prefix, which `username-indexer` (and `all-in-one`) renders every account in search with. **Required**, with no default: the indexer reads Asset Hub only, and Asset Hub's own prefix differs. `42` on paseo-next-v2 and previewnet, `0` on polkadot-test. A wrong value fails nothing — accounts just render as the other network's addresses — so set it with the endpoints. |
 | `ATTESTER_ACCOUNT` | The on-chain attester authority (SS58). |
 | `CHAIN_WRITER_SIGNER_SURI` | The writer's signing key; must be an authorized attester or its proxy, and funded. |
 | `JWT_ED25519_SECRET` | 32 bytes. `device-attestation-api` only. **Required**, no default; published dev seeds are refused. |
@@ -163,7 +164,7 @@ runtime, and changing it means rebuilding.
 
 | `DUB_NETWORK` | People runtime | Deployments | Vendored metadata | invite-tickets |
 | --- | --- | --- | --- | --- |
-| `testnet` (default) | `next-people-paseo` | paseo-next-v2 | `metadata.testnet.scale` | yes |
+| `testnet` (default) | `next-people-paseo` | paseo-next-v2, previewnet | `metadata.testnet.scale` (3006000, previewnet's version) | yes |
 | `polkadot` | `people-polkadot` | polkadot-test | `metadata.polkadot.scale` | no — the runtime has no `Game` / `ProofOfInk` |
 
 - **Build — the one trap worth reading twice.** `docker compose build` reads
@@ -186,8 +187,14 @@ runtime, and changing it means rebuilding.
   rejects both roles, and those containers would crash-loop.
 - **Endpoints go with the network.** `PEOPLE_RPC_URL` / `ASSET_HUB_RPC_URL` must
   name the same network the image was built for; `.env.example` lists each
-  network's pair. A mismatch shows up at boot as `live runtime and the vendored
-  metadata disagree`, with `network` and `vendored_metadata` fields.
+  network's pair. An endpoint mismatch shows up at boot as `live runtime and the
+  vendored metadata disagree`, with `network` and `vendored_metadata` fields.
+  `PEOPLE_SS58_PREFIX` goes with the network too (`42` on `testnet` deployments,
+  `0` on polkadot-test), but a wrong value is **silent**: nothing at boot checks
+  it, and search just serves every account with the other network's prefix.
+  Correcting it later is safe — the indexer sees the prefix differs from the one
+  its projection was built with and rebuilds it (see
+  [After a chain wipe](#after-a-chain-wipe)).
 - **Edge**: the route table is the same everywhere. An environment with no
   `invite-tickets-api` points `INVITE_TICKETS_UPSTREAM` at its own
   `device-attestation-api`, so the claim path answers a JSON 404 instead of a 502.
@@ -948,6 +955,16 @@ run a full bootstrap. Expect one long first boot, a
 `connected chain is not the one this projection was built from` WARN, then
 `finalized username bootstrap complete` with `trigger=ChainChanged`. Nothing to
 do.
+
+`sync_state.ss58_prefix` works the same way for `PEOPLE_SS58_PREFIX`: boot with
+a different prefix from the one the projection was rendered with and the indexer
+discards it and re-bootstraps, logging
+`projection was rendered with another SS58 prefix` and then
+`trigger=Ss58PrefixChanged`. That is how a wrong prefix gets corrected; without
+it, only accounts that later changed on chain would pick up the new one. During
+a rolling update, an old replica still running with the old prefix renders the
+blocks it indexes with it until it is replaced, so restart every replica
+together when you change the prefix.
 
 The same mechanism rebuilds the projection the first time an indexer whose
 source moved to Asset Hub (`ASSET_HUB_RPC_URL`, replacing its `PEOPLE_RPC_URL`)
