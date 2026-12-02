@@ -591,8 +591,9 @@ Operational invariants an agent must respect when touching the code.
   key. Asset Hub has no generated API here: the record and the two events decode dynamically
   against the connected runtime, naming only the fields read. An account with no device-name label, or no
   chat key on either label, cannot fill a row and is skipped. Accounts render with the **People**
-  SS58 prefix, read from the vendored People metadata, because that is how clients know them and
-  Asset Hub's own prefix differs on `testnet`.
+  SS58 prefix, because that is how clients know them and Asset Hub's own prefix differs on
+  `testnet`. The indexer has no People connection to read it from, so it is required configuration
+  (`PEOPLE_SS58_PREFIX`, no default).
   *Trade-off:* a device name that reached People but never Asset Hub (a dotNS lane that failed
   terminally) is not searchable. After the People upgrade it exists nowhere else either.
 - **`username-indexer` serializes projection writes on one Postgres advisory lock.** Bootstrap and

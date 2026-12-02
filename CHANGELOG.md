@@ -8,6 +8,22 @@ Pre-1.0, a breaking change bumps the **minor**. Pin an exact `vX.Y.Z`.
 
 ## [Unreleased]
 
+**Upgrading.** Set `PEOPLE_SS58_PREFIX` for `username-indexer` (and
+`all-in-one`) before upgrading: `42` on paseo-next-v2 and previewnet, `0` on
+polkadot-test. Without it the indexer refuses to boot.
+
+### Changed
+
+- **`username-indexer` takes the People SS58 prefix from `PEOPLE_SS58_PREFIX`
+  instead of the vendored People metadata.** It is required, with no default,
+  and must be below 16384. Accounts still render with the People prefix, as
+  before; this is the first step off the vendored metadata, so the prefix no
+  longer depends on which `DUB_NETWORK` the binary was built for. The Helm chart
+  refuses to render the indexer or `all-in-one` without it, and the release
+  bundles set it per network.
+- **Every chain connection logs the live runtime's `spec_name`** beside its
+  `spec_version` and `transaction_version`.
+
 ## [0.10.0] - 2026-12-02
 
 Runtime versions this release targets:

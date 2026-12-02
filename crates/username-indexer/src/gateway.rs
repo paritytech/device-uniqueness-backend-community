@@ -320,7 +320,7 @@ mod tests {
     async fn live_account_names_and_events_decode() {
         let url = std::env::var("ASSET_HUB_RPC_URL")
             .unwrap_or_else(|_| "wss://paseo-asset-hub-next-rpc.polkadot.io".to_string());
-        let chain = crate::chain::AssetHubChain::connect(&url, 100)
+        let chain = crate::chain::AssetHubChain::connect(&url, 100, 42)
             .await
             .expect("live Asset Hub RPC");
         let at = chain.online().at_current_block().await.expect("a block");

@@ -28,7 +28,7 @@ async fn dead_chain_client() -> AssetHubChain {
         subxt::OnlineClient::<chain_types::AssetHubConfig>::from_backend(Arc::new(backend))
             .await
             .expect("offline client from mock backend");
-    AssetHubChain::from_parts(client, rpc)
+    AssetHubChain::from_parts(client, rpc, 42)
 }
 
 async fn set_checkpoint(pool: &PgPool, number: i64, genesis: Option<[u8; 32]>) {

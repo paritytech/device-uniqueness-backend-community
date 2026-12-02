@@ -167,7 +167,7 @@ async fn bootstrap_locked(
     let snapshot_number = at.block_number();
     let snapshot_number_db = i64::try_from(snapshot_number)
         .map_err(|_| BootstrapError::SnapshotNumber(snapshot_number))?;
-    let ss58_prefix = crate::ss58::validate_prefix(chain_types::people_ss58_prefix())?;
+    let ss58_prefix = chain.people_ss58_prefix();
 
     let mut entries = at
         .storage()

@@ -21,6 +21,11 @@ pub struct Config {
     /// Asset Hub WebSocket RPC endpoint, whose `DotnsGateway` holds every device
     /// name.
     pub asset_hub_rpc_url: String,
+    /// SS58 prefix accounts are rendered with: the People Chain's, not Asset
+    /// Hub's, because that is how clients know them (42 on paseo-next-v2 and
+    /// previewnet, 0 on polkadot-test). The indexer has no People connection to
+    /// read it from, so it is configuration, with no default.
+    pub people_ss58_prefix: u16,
     /// Maximum number of storage entries requested and written per page.
     pub storage_page_size: u32,
     /// Longest the sync loop waits without a best-block header, in seconds,
@@ -56,6 +61,14 @@ impl Config {
     {
         let database_url = required(&get, "INDEXER_DATABASE_URL")?;
         let asset_hub_rpc_url = required(&get, "ASSET_HUB_RPC_URL")?;
+        let people_ss58_prefix = parse(
+            "PEOPLE_SS58_PREFIX",
+            required(&get, "PEOPLE_SS58_PREFIX")?.trim(),
+        )?;
+        crate::ss58::validate_prefix(people_ss58_prefix).map_err(|error| ConfigError::Invalid {
+            key: "PEOPLE_SS58_PREFIX",
+            reason: error.to_string(),
+        })?;
         let bind_addr = parse(
             "BIND_ADDR",
             get("BIND_ADDR").as_deref().unwrap_or(DEFAULT_BIND_ADDR),
@@ -149,6 +162,7 @@ impl Config {
             bind_addr,
             database_url,
             asset_hub_rpc_url,
+            people_ss58_prefix,
             storage_page_size,
             sync_interval_secs,
             search_rate_limit,
@@ -231,10 +245,50 @@ mod tests {
     }
 
     #[test]
+    fn requires_a_valid_people_ss58_prefix() {
+        let base = [
+            ("INDEXER_DATABASE_URL", "postgres://localhost/read"),
+            ("ASSET_HUB_RPC_URL", "ws://localhost:9944"),
+        ];
+        assert!(matches!(
+            config(&base),
+            Err(ConfigError::Missing("PEOPLE_SS58_PREFIX"))
+        ));
+        for value in ["", "  "] {
+            let mut values = base.to_vec();
+            values.push(("PEOPLE_SS58_PREFIX", value));
+            assert!(matches!(
+                config(&values),
+                Err(ConfigError::Missing("PEOPLE_SS58_PREFIX"))
+            ));
+        }
+        for value in ["16384", "-1", "kusama", "65536"] {
+            let mut values = base.to_vec();
+            values.push(("PEOPLE_SS58_PREFIX", value));
+            assert!(
+                matches!(
+                    config(&values),
+                    Err(ConfigError::Invalid {
+                        key: "PEOPLE_SS58_PREFIX",
+                        ..
+                    })
+                ),
+                "{value}"
+            );
+        }
+        for (value, prefix) in [("0", 0), ("42", 42), (" 16383 ", 16_383)] {
+            let mut values = base.to_vec();
+            values.push(("PEOPLE_SS58_PREFIX", value));
+            assert_eq!(config(&values).expect(value).people_ss58_prefix, prefix);
+        }
+    }
+
+    #[test]
     fn applies_defaults_and_accepts_overrides() {
         let defaults = config(&[
             ("INDEXER_DATABASE_URL", "postgres://localhost/read"),
             ("ASSET_HUB_RPC_URL", "ws://localhost:9944"),
+            ("PEOPLE_SS58_PREFIX", "42"),
         ])
         .expect("valid defaults");
         assert_eq!(defaults.bind_addr.to_string(), "0.0.0.0:8080");
@@ -248,6 +302,7 @@ mod tests {
         let overridden = config(&[
             ("INDEXER_DATABASE_URL", "postgres://localhost/read"),
             ("ASSET_HUB_RPC_URL", "ws://localhost:9944"),
+            ("PEOPLE_SS58_PREFIX", "42"),
             ("BIND_ADDR", "127.0.0.1:9000"),
             ("STORAGE_PAGE_SIZE", "250"),
             ("SYNC_INTERVAL_SECS", "5"),
@@ -268,6 +323,7 @@ mod tests {
             let error = config(&[
                 ("INDEXER_DATABASE_URL", "postgres://localhost/read"),
                 ("ASSET_HUB_RPC_URL", "ws://localhost:9944"),
+                ("PEOPLE_SS58_PREFIX", "42"),
                 ("STORAGE_PAGE_SIZE", value),
             ])
             .expect_err("invalid page size");
@@ -287,6 +343,7 @@ mod tests {
             let error = config(&[
                 ("INDEXER_DATABASE_URL", "postgres://localhost/read"),
                 ("ASSET_HUB_RPC_URL", "ws://localhost:9944"),
+                ("PEOPLE_SS58_PREFIX", "42"),
                 ("SYNC_INTERVAL_SECS", value),
             ])
             .expect_err("invalid sync interval");
@@ -305,6 +362,7 @@ mod tests {
         let error = config(&[
             ("INDEXER_DATABASE_URL", "postgres://localhost/read"),
             ("ASSET_HUB_RPC_URL", "ws://localhost:9944"),
+            ("PEOPLE_SS58_PREFIX", "42"),
             ("SEARCH_RATE_LIMIT", "0"),
         ])
         .expect_err("invalid search rate limit");
@@ -322,8 +380,9 @@ mod tests {
         let base = [
             ("INDEXER_DATABASE_URL", "postgres://localhost/read"),
             ("ASSET_HUB_RPC_URL", "ws://localhost:9944"),
+            ("PEOPLE_SS58_PREFIX", "42"),
         ];
-        let enabled_without_secret = config(&[base[0], base[1], ("POC_ENABLED", "true")])
+        let enabled_without_secret = config(&[base[0], base[1], base[2], ("POC_ENABLED", "true")])
             .expect_err("secret is required with the gate on");
         assert!(matches!(
             enabled_without_secret,
@@ -333,6 +392,7 @@ mod tests {
         let enabled = config(&[
             base[0],
             base[1],
+            base[2],
             ("POC_ENABLED", "true"),
             ("POC_HMAC_SECRET", POC_SECRET),
             ("POC_DIFFICULTY_BITS", "8"),
@@ -347,11 +407,13 @@ mod tests {
         let base = [
             ("INDEXER_DATABASE_URL", "postgres://localhost/read"),
             ("ASSET_HUB_RPC_URL", "ws://localhost:9944"),
+            ("PEOPLE_SS58_PREFIX", "42"),
         ];
         assert!(matches!(
             config(&[
                 base[0],
                 base[1],
+                base[2],
                 ("POC_ENABLED", "true"),
                 ("POC_HMAC_SECRET", "too-short"),
             ]),
@@ -364,6 +426,7 @@ mod tests {
             config(&[
                 base[0],
                 base[1],
+                base[2],
                 ("POC_ENABLED", "true"),
                 ("POC_HMAC_SECRET", "   "),
             ]),
@@ -377,6 +440,7 @@ mod tests {
             config(&[
                 ("INDEXER_DATABASE_URL", "postgres://localhost/read"),
                 ("ASSET_HUB_RPC_URL", "ws://localhost:9944"),
+                ("PEOPLE_SS58_PREFIX", "42"),
                 ("POC_ENABLED", ""),
             ]),
             Err(ConfigError::Invalid {
@@ -391,9 +455,10 @@ mod tests {
         let base = [
             ("INDEXER_DATABASE_URL", "postgres://localhost/read"),
             ("ASSET_HUB_RPC_URL", "ws://localhost:9944"),
+            ("PEOPLE_SS58_PREFIX", "42"),
         ];
         assert!(matches!(
-            config(&[base[0], base[1], ("POC_ENABLED", "treu")]),
+            config(&[base[0], base[1], base[2], ("POC_ENABLED", "treu")]),
             Err(ConfigError::Invalid {
                 key: "POC_ENABLED",
                 ..
@@ -401,7 +466,7 @@ mod tests {
         ));
         for value in ["0", "33"] {
             assert!(matches!(
-                config(&[base[0], base[1], ("POC_DIFFICULTY_BITS", value)]),
+                config(&[base[0], base[1], base[2], ("POC_DIFFICULTY_BITS", value)]),
                 Err(ConfigError::Invalid {
                     key: "POC_DIFFICULTY_BITS",
                     ..

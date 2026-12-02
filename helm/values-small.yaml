@@ -38,6 +38,7 @@ global:
   env:
     PEOPLE_RPC_URL: TODO-wss-people-rpc
     ASSET_HUB_RPC_URL: TODO-wss-asset-hub-rpc   # same network as PEOPLE_RPC_URL
+    PEOPLE_SS58_PREFIX: TODO-people-ss58-prefix   # "42" on paseo-next-v2, "0" on polkadot-test
     PEOPLE_NETWORK: paseo
     QUEUE_ENABLED: "false"
     ATTESTER_ACCOUNT: TODO-attester-ss58
