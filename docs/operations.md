@@ -187,9 +187,14 @@ runtime, and changing it means rebuilding.
   rejects both roles, and those containers would crash-loop.
 - **Endpoints go with the network.** `PEOPLE_RPC_URL` / `ASSET_HUB_RPC_URL` must
   name the same network the image was built for; `.env.example` lists each
-  network's pair. So does `PEOPLE_SS58_PREFIX` (`42` on `testnet` deployments,
-  `0` on polkadot-test). A mismatch shows up at boot as `live runtime and the vendored
-  metadata disagree`, with `network` and `vendored_metadata` fields.
+  network's pair. An endpoint mismatch shows up at boot as `live runtime and the
+  vendored metadata disagree`, with `network` and `vendored_metadata` fields.
+  `PEOPLE_SS58_PREFIX` goes with the network too (`42` on `testnet` deployments,
+  `0` on polkadot-test), but a wrong value is **silent**: nothing at boot checks
+  it, and search just serves every account with the other network's prefix.
+  Correcting it later is safe — the indexer sees the prefix differs from the one
+  its projection was built with and rebuilds it (see
+  [After a chain wipe](#after-a-chain-wipe)).
 - **Edge**: the route table is the same everywhere. An environment with no
   `invite-tickets-api` points `INVITE_TICKETS_UPSTREAM` at its own
   `device-attestation-api`, so the claim path answers a JSON 404 instead of a 502.
@@ -950,6 +955,16 @@ run a full bootstrap. Expect one long first boot, a
 `connected chain is not the one this projection was built from` WARN, then
 `finalized username bootstrap complete` with `trigger=ChainChanged`. Nothing to
 do.
+
+`sync_state.ss58_prefix` works the same way for `PEOPLE_SS58_PREFIX`: boot with
+a different prefix from the one the projection was rendered with and the indexer
+discards it and re-bootstraps, logging
+`projection was rendered with another SS58 prefix` and then
+`trigger=Ss58PrefixChanged`. That is how a wrong prefix gets corrected; without
+it, only accounts that later changed on chain would pick up the new one. During
+a rolling update, an old replica still running with the old prefix renders the
+blocks it indexes with it until it is replaced, so restart every replica
+together when you change the prefix.
 
 The same mechanism rebuilds the projection the first time an indexer whose
 source moved to Asset Hub (`ASSET_HUB_RPC_URL`, replacing its `PEOPLE_RPC_URL`)

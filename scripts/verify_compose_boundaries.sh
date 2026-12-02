@@ -120,8 +120,13 @@ require_key device-attestation-api ASSET_HUB_RPC_URL
 require_key username-indexer ASSET_HUB_RPC_URL
 forbid_key username-indexer PEOPLE_RPC_URL
 # Accounts render with People's SS58 prefix, which the indexer cannot read from
-# Asset Hub, so it is configuration — and only the indexer's.
+# Asset Hub, so it is configuration — and only the indexer's (forbidden below
+# on every other service).
 require_key username-indexer PEOPLE_SS58_PREFIX
+for service in device-attestation-api device-attestation-chain-writer registration-queue \
+  invite-tickets-api invite-tickets-pool turn-api notify-relay; do
+  forbid_key "$service" PEOPLE_SS58_PREFIX
+done
 require_key device-attestation-chain-writer ATTESTER_ACCOUNT
 require_key device-attestation-api ATTESTER_ACCOUNT
 for service in registration-queue \

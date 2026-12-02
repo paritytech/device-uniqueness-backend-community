@@ -20,7 +20,12 @@ polkadot-test. Without it the indexer refuses to boot.
   before; this is the first step off the vendored metadata, so the prefix no
   longer depends on which `DUB_NETWORK` the binary was built for. The Helm chart
   refuses to render the indexer or `all-in-one` without it, and the release
-  bundles set it per network.
+  bundles set it per network. The indexer stamps the prefix next to its
+  checkpoint (`sync_state.ss58_prefix`, a new migration) and rebuilds the
+  projection when `PEOPLE_SS58_PREFIX` no longer matches it, so correcting a
+  wrong value re-renders every account rather than only those that change
+  later. An existing checkpoint is adopted with the configured prefix on the
+  first boot.
 - **Every chain connection logs the live runtime's `spec_name`** beside its
   `spec_version` and `transaction_version`.
 

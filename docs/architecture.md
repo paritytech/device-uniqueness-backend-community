@@ -608,6 +608,12 @@ Operational invariants an agent must respect when touching the code.
   unconditional because the projection is derived state — the alternative is an indexer that resumes
   on a position from a chain it shares no history with and serves the dead chain's usernames. A NULL
   stamp means the row predates the column and is adopted rather than rebuilt.
+- **A projection is usable only with the SS58 prefix it was rendered with.** `sync_state.ss58_prefix`
+  stamps the `PEOPLE_SS58_PREFIX` every `account_id_ss58` was encoded with. The prefix is
+  configuration, so it can change while the chain stays the same; on boot a mismatch discards the
+  checkpoint and the rows together and a full bootstrap re-renders them, because incremental sync
+  only rewrites accounts that change on chain and would otherwise leave the projection mixing two
+  prefixes. A NULL stamp is adopted with the configured prefix, as for the genesis.
 - **`username-indexer` public reads share one per-IP rate-limit bucket, and it is the outermost
   layer on the route.** It does no cryptography by design, so a caller that has exhausted its window
   cannot force JWT verification or puzzle hashing. The gateway forwards the GET surface to the
