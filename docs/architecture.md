@@ -435,8 +435,13 @@ Operational invariants an agent must respect when touching the code.
   once the nonce has passed the row's or its mortality has run out, it looks for the transaction's
   hash in the finalized bodies of its mortality window. Found → its real verdict from that block's
   events (or one attempt, if the node pruned the state or its events do not decode). Not found,
-  with every body read → it never landed, re-queued without an attempt. An unreadable body → the row waits. The decision uses blocks
-  and nonces, never time, and replaces the restart reconcile for this lane. Every write from a
+  with every body read → it never landed, re-queued without an attempt. An unreadable body → the row
+  waits, and once five sweeps in a row could not read it, it is re-queued at the cost of one
+  attempt: the transaction is decided and the row's candidate does not own the name, so sending it
+  again cannot register it twice. The decision uses blocks and nonces, never time, and replaces
+  the restart reconcile for this lane. A sweep's chain reads are bounded by a share of the
+  finalization timeout, so a slow RPC cannot hold a pass past the lane's stall bound; the bodies it
+  has read are kept across restarts, so the next sweep resumes where the last one stopped. Every write from a
   watch or the sweep is fenced on `dotns_tx_hash`, so a late result never overwrites a row that has
   moved on.
 - **The dotNS gateway lane is a second state machine on the same row.** Usernames

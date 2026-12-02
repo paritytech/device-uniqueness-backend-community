@@ -45,7 +45,11 @@ const DEFAULT_BATCH_SIZE: u16 = 25;
 /// The same, for the dotNS (Asset Hub) lane and `CHAIN_WRITER_DOTNS_BATCH_SIZE`.
 /// Deliberately small.
 const DEFAULT_DOTNS_BATCH_SIZE: u16 = 3;
-const DEFAULT_DOTNS_IN_FLIGHT: u16 = 8;
+
+/// Most dotNS transactions pending inclusion at once when
+/// `CHAIN_WRITER_DOTNS_IN_FLIGHT` is unset: 1, the sequential pace, until a
+/// wider window's gain has been measured on a live Asset Hub.
+const DEFAULT_DOTNS_IN_FLIGHT: u16 = 1;
 
 /// How many blocks a People registration transaction stays valid after the
 /// block it is dated from (see `people::birth_block`): the finalized block, or
@@ -602,7 +606,10 @@ mod tests {
             config.dotns_batch_size, 3,
             "the dotNS lane's default is its own, and far below the People lane's"
         );
-        assert_eq!(config.dotns_in_flight, 8);
+        assert_eq!(
+            config.dotns_in_flight, 1,
+            "the pipelined window is opt-in until its gain is measured"
+        );
         assert_eq!(config.finalize_timeout, Duration::from_secs(120));
         assert_eq!(config.max_attempts, 8);
         assert!(!config.queue_enabled);

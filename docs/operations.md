@@ -615,11 +615,12 @@ without shrinking the lane.
   `CHAIN_WRITER_DOTNS_BATCH_SIZE`, so a runtime upgrade lowers the size before
   anything is sent. A `Transaction would exhaust the block limits` refusal still
   re-queues the set at an unchanged `attempt` and halves the lane.
-- The dotNS lane keeps up to `CHAIN_WRITER_DOTNS_IN_FLIGHT` (default 8)
-  transactions waiting for inclusion at once, so after #253 it sends about that
-  many names per 2–4 s of inclusion time rather than one per finality round
-  (~36 s measured on paseo-next-v2). Set it to 1 to go back to send, finalize,
-  send the next. See "The pipelined dotNS lane" below.
+- The dotNS lane keeps up to `CHAIN_WRITER_DOTNS_IN_FLIGHT` (default 1)
+  transactions waiting for inclusion at once. At 1 it sends, waits for
+  finality, then sends the next; raising it lets the lane send the next name
+  once the previous one is in a best block instead of waiting for a finality
+  round (~36 s on paseo-next-v2). The throughput gain of a wider window has not
+  been measured yet. See "The pipelined dotNS lane" below.
 - A whole-batch failure does **not** advance any row toward `FAILED_TERMINAL`:
   `attempt` is unchanged and the set is deferred on one shared backoff. Rows
   piling up in `RETRY_AFTER` with a low `attempt` is the batch failing, not the
@@ -808,13 +809,19 @@ Watch:
   `dub_dotns_finality_seconds` — broadcast to finality.
 - `dub_dotns_breaker_open` = 1 — **alert.** Five broadcasts in a row ended with
   no answer from the pool (`dotns lane breaker opened` in the logs). The lane
-  sends one probe per poll interval until the pool answers. Check the Asset Hub
-  RPC endpoint.
+  then sends one probe at a time, waiting after each unanswered one at least as
+  long as a probe can take (12 s) and doubling the wait every time, up to
+  5 min, until the pool answers. Check the Asset Hub RPC endpoint.
 - `dub_dotns_sweep_unreadable_total` rising — **alert.** The sweep could not
-  read a block body in a transaction's window, so those rows wait. The RPC node
-  is pruning blocks; see the requirement above.
+  read a block body in a transaction's window, so those rows wait; after five
+  such sweeps they are re-queued at the cost of one attempt. The RPC node is
+  pruning blocks; see the requirement above.
+- `dotns sweep stopped at its time limit` in the logs — a sweep spends at most a
+  quarter of `CHAIN_WRITER_FINALIZE_SECS` on chain reads; the RPC is slow, and
+  the next sweep resumes from the bodies already read.
 - `dub_dotns_released_total{how}` — how the sweep settled rows: `landed`,
-  `verdict`, `verdict_unreadable` (one attempt spent), `not_included` (re-queued
+  `verdict`, `verdict_unreadable` (one attempt spent), `body_unreadable` (a
+  block body stayed unreadable; one attempt spent), `not_included` (re-queued
   without an attempt), `legacy`.
 - `dub_dotns_nonce_resync_total{cause}` and `dub_dotns_fenced_skip_total` —
   expected in small numbers; a steady climb of `no_verdict` means transactions

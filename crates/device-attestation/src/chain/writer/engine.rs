@@ -905,40 +905,60 @@ pub(super) fn shrinks_batch(reason: &str) -> bool {
     reason.contains(EXHAUSTS_RESOURCES) || !is_signer_contention(reason)
 }
 
-/// Pool answers that reject a transaction at validation, so it was never
-/// imported and can never land. On the legacy RPC these arrive as the error of
-/// the submission itself (`1010: Invalid Transaction: …`, `1014: Priority is too
-/// low`) rather than as an `Invalid` status, and must be told apart from
-/// transport failures, after which the transaction may well be in a pool.
+/// Pool error codes of the node's JSON-RPC (`sc-rpc-api`'s `author` errors)
+/// that reject a transaction at validation, so it was never imported and can
+/// never land: 1010, invalid (fees, stale nonce, bad proof, ancient birth
+/// block, exhausted resources, …), and 1014, too low priority (a transaction of
+/// ours already holds this nonce and this one, tying on priority, was not
+/// imported).
 ///
-/// `already imported` is deliberately absent: it says an identical transaction
-/// *is* in the pool and may still land.
-const POOL_REFUSALS: &[&str] = &[
-    // Legacy RPC error 1010 and subxt's rendering of an invalid verdict; both
-    // carry the `InvalidTransaction` reason (fees, stale nonce, bad proof,
-    // ancient birth block, exhausted resources, …).
-    "invalid transaction",
-    "transaction is not valid",
-    UNFUNDED_SIGNER,
-    STALE_NONCE,
-    "Transaction has a bad signature",
-    "Transaction has an ancient birth block",
-    EXHAUSTS_RESOURCES,
-    // Legacy RPC error 1014: a transaction of ours already holds this nonce
-    // and this one, tying on priority, was not imported.
-    "Priority is too low",
-    "priority of the transaction is too low",
-    "too low priority",
-];
+/// 1013, `already imported`, is deliberately absent: it says an identical
+/// transaction *is* in the pool and may still land.
+const POOL_REFUSAL_CODES: &[i32] = &[1010, 1014];
 
-/// Whether a submission error is the pool refusing the transaction, as opposed
-/// to an answer that leaves its fate unknown. See [`POOL_REFUSALS`].
-pub(super) fn is_pool_refusal(reason: &str) -> bool {
-    let lowered = reason.to_lowercase();
-    !lowered.contains("already imported")
-        && POOL_REFUSALS
-            .iter()
-            .any(|refusal| lowered.contains(&refusal.to_lowercase()))
+/// Whether a failed submission is the pool refusing the transaction, as
+/// opposed to an answer, or a lost connection, that leaves its fate unknown.
+///
+/// On the legacy RPC a refusal is the error of the submission itself, with one
+/// of [`POOL_REFUSAL_CODES`]; on the new one it is an `Invalid` status, which
+/// subxt hands over as an error when it ends the progress stream. A transport
+/// failure is never a refusal: after one, the transaction may well be in a
+/// pool. Anything not recognised here is not a refusal either.
+pub(super) fn is_pool_refusal(e: &anyhow::Error) -> bool {
+    use subxt::error::{
+        BackendError, ExtrinsicError, RpcError, TransactionProgressError, TransactionStatusError,
+    };
+    use subxt::rpcs::Error as Rpc;
+
+    let refusal = |b: &BackendError| {
+        matches!(
+            b,
+            BackendError::Rpc(RpcError::ClientError(Rpc::User(answer)))
+                if POOL_REFUSAL_CODES.contains(&answer.code)
+        )
+    };
+    !is_transport_failure(e)
+        && e.chain().any(|cause| {
+            if let Some(e) = cause.downcast_ref::<ExtrinsicError>() {
+                matches!(
+                    e,
+                    ExtrinsicError::ErrorSubmittingTransaction(b)
+                    | ExtrinsicError::TransactionStatusStreamError(b) if refusal(b)
+                )
+            } else if let Some(e) = cause.downcast_ref::<TransactionProgressError>() {
+                match e {
+                    TransactionProgressError::CannotGetNextProgressUpdate(b) => refusal(b),
+                    TransactionProgressError::TransactionStatusError(
+                        TransactionStatusError::Invalid(_),
+                    ) => true,
+                    _ => false,
+                }
+            } else if let Some(b) = cause.downcast_ref::<BackendError>() {
+                refusal(b)
+            } else {
+                false
+            }
+        })
 }
 
 /// Whether a failed submission lost its connection to the node rather than
@@ -1093,23 +1113,61 @@ mod tests {
 
     #[test]
     fn pool_refusals_are_told_apart_from_an_unknown_fate() {
-        for refused in [
-            "Rpc error: RPC error: User error: Invalid Transaction (1010): \
-             Inability to pay some fees (e.g. account balance too low)",
-            UNFUNDED_ERROR,
-            "Invalid Transaction (1010): Transaction is outdated",
-            "Invalid Transaction (1010): Transaction has a bad signature",
-            "Priority is too low: (5 vs 5) (1014)",
-        ] {
-            assert!(is_pool_refusal(refused), "{refused}");
+        use subxt::{
+            error::{
+                BackendError, ExtrinsicError, RpcError, TransactionProgressError,
+                TransactionStatusError,
+            },
+            rpcs::{Error as Rpc, UserError},
+        };
+
+        let answered = |code: i32, message: &str| {
+            BackendError::from(Rpc::User(UserError {
+                code,
+                message: message.into(),
+                data: None,
+            }))
+        };
+        let refused = [
+            anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(answered(
+                1010,
+                "Invalid Transaction: Inability to pay some fees (e.g. account balance too low)",
+            ))),
+            anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(answered(
+                1010,
+                "Invalid Transaction: Transaction is outdated",
+            ))),
+            anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(answered(
+                1014,
+                "Priority is too low: (5 vs 5)",
+            ))),
+            anyhow::Error::from(TransactionProgressError::TransactionStatusError(
+                TransactionStatusError::Invalid("Inability to pay some fees".into()),
+            )),
+        ];
+        for e in &refused {
+            assert!(is_pool_refusal(e), "{e:#}");
         }
-        for unknown in [
-            "Transaction Already Imported (1013)",
-            "the connection was lost",
-            "chainHead_follow emitted 'stop' event during transaction submission",
-            "Rpc error: request timed out",
-        ] {
-            assert!(!is_pool_refusal(unknown), "{unknown}");
+
+        let unknown = [
+            // An identical transaction is in the pool and may still land.
+            anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(answered(
+                1013,
+                "Transaction Already Imported",
+            ))),
+            anyhow::Error::from(ExtrinsicError::ErrorSubmittingTransaction(
+                BackendError::from(Rpc::DisconnectedWillReconnect("reset".into())),
+            )),
+            anyhow::Error::from(ExtrinsicError::UnexpectedEndOfTransactionStatusStream),
+            anyhow::Error::from(BackendError::Rpc(RpcError::SubscriptionDropped)),
+            anyhow::Error::from(TransactionProgressError::TransactionStatusError(
+                TransactionStatusError::Dropped("pool full".into()),
+            )),
+            // Only the node's typed answer counts, never the text of an error.
+            anyhow::anyhow!("{UNFUNDED_ERROR}"),
+        ];
+        for e in &unknown {
+            assert!(!is_pool_refusal(e), "{e:#}");
         }
     }
 

@@ -39,9 +39,18 @@ const FIRST_STATUS: Duration = Duration::from_secs(12);
 /// and only probes.
 const BREAKER_AFTER: u32 = 5;
 
+/// The longest the breaker waits between two probes, however many have gone
+/// unanswered.
+const PROBE_INTERVAL_MAX: Duration = Duration::from_secs(300);
+
 /// Block bodies the sweep reads per pass, so a backlog cannot push a pass past
 /// the lane's stall bound.
 const SWEEP_BLOCKS_PER_PASS: usize = 64;
+
+/// Sweeps of one decided transaction, each unable to read a block body of its
+/// window, after which its rows stop waiting for that body and are retried at
+/// the cost of an attempt.
+const UNREADABLE_SWEEPS_BEFORE_RETRY: u32 = 5;
 
 /// How soon a row the sweep found never landed is due again.
 const UNLANDED_BACKOFF: time::Duration = time::Duration::seconds(2);
@@ -100,7 +109,13 @@ pub(super) struct Pipeline {
     unknown_run: u32,
     last_probe: Option<Instant>,
     last_sweep: Option<Instant>,
+    /// Finalized block bodies the sweep has read. They describe the finalized
+    /// chain, not the watches, so a restart keeps them and the next sweep
+    /// resumes where the last one stopped.
     bodies: BTreeMap<u64, Body>,
+    /// Per decided transaction, how many sweeps in a row could not read a body
+    /// of its window. Kept across restarts, like `bodies`.
+    unreadable: HashMap<H256, u32>,
     /// Whether a `SUBMITTING` row from before the pipelined lane is unreleased.
     legacy_waiting: bool,
 }
@@ -130,6 +145,7 @@ impl Pipeline {
             last_probe: None,
             last_sweep: None,
             bodies: BTreeMap::new(),
+            unreadable: HashMap::new(),
             legacy_waiting: false,
         }
     }
@@ -148,15 +164,26 @@ impl Pipeline {
         self.unknown_run >= BREAKER_AFTER
     }
 
+    /// How long the open breaker waits after a probe before the next one.
+    /// Never shorter than the probe itself can take to go unanswered, and
+    /// doubled by every probe that goes unanswered, up to
+    /// [`PROBE_INTERVAL_MAX`].
+    fn probe_interval(&self) -> Duration {
+        let base = self.poll.max(FIRST_STATUS);
+        let unanswered = self.unknown_run.saturating_sub(BREAKER_AFTER).min(16);
+        base.saturating_mul(1 << unanswered)
+            .min(PROBE_INTERVAL_MAX.max(base))
+    }
+
     /// Forget every watch and everything they followed. Their rows stay
-    /// `SUBMITTING`, and the sweep settles them.
+    /// `SUBMITTING`, and the sweep settles them. What the sweep has read of
+    /// the finalized chain is kept.
     fn reset(&mut self) {
         self.watches.abort_all();
         self.watching.clear();
         self.followed.clear();
         self.generation += 1;
         while self.rx.try_recv().is_ok() {}
-        self.bodies.clear();
         self.last_sweep = None;
         self.record_gauges();
     }
@@ -207,6 +234,7 @@ pub(super) async fn pass(drain: &mut Drain<Dotns>, cx: &Cx<'_>) -> Result<bool, 
         Ok(ctx) => ctx,
         Err(e) => {
             let reason = format!("lane context read failed: {e:#}");
+            drain.link.ctx_failed(&reason);
             drain.retry_batch(cx, &due, &reason, false).await?;
             return Ok(true);
         }
@@ -242,7 +270,11 @@ fn hold(drain: &Drain<Dotns>) -> Option<&'static str> {
             return Some("settlement overdue");
         }
     }
-    if pipe.breaker_open() && pipe.last_probe.is_some_and(|at| at.elapsed() < pipe.poll) {
+    if pipe.breaker_open()
+        && pipe
+            .last_probe
+            .is_some_and(|at| at.elapsed() < pipe.probe_interval())
+    {
         return Some("breaker open");
     }
     None
@@ -288,10 +320,12 @@ enum FirstStatus {
 
 impl FirstStatus {
     /// A submission that errored instead of answering with a status. The
-    /// legacy RPC reports a pool refusal this way, so it is told apart from a
-    /// transport failure, which leaves the transaction's fate unknown.
-    fn from_error(message: String) -> Self {
-        if is_pool_refusal(&message) {
+    /// legacy RPC reports a pool refusal this way; a transport failure, or
+    /// anything else, leaves the transaction's fate unknown. See
+    /// [`is_pool_refusal`].
+    fn from_error(e: anyhow::Error) -> Self {
+        let message = e.to_string();
+        if is_pool_refusal(&e) {
             FirstStatus::Refused(message)
         } else {
             FirstStatus::Unknown(message)
@@ -302,7 +336,7 @@ impl FirstStatus {
 async fn first_status(signed: Signed) -> FirstStatus {
     let mut progress = match signed.submit_and_watch().await {
         Ok(progress) => progress,
-        Err(e) => return FirstStatus::from_error(e.to_string()),
+        Err(e) => return FirstStatus::from_error(e.into()),
     };
     match tokio::time::timeout(FIRST_STATUS, progress.next()).await {
         Err(_) => FirstStatus::Unknown(format!(
@@ -310,7 +344,7 @@ async fn first_status(signed: Signed) -> FirstStatus {
             FIRST_STATUS.as_secs()
         )),
         Ok(None) => FirstStatus::Unknown("status stream ended before the first status".into()),
-        Ok(Some(Err(e))) => FirstStatus::from_error(e.to_string()),
+        Ok(Some(Err(e))) => FirstStatus::from_error(e.into()),
         Ok(Some(Ok(status))) => match status {
             TransactionStatus::Invalid { message } => FirstStatus::Refused(message),
             TransactionStatus::Error { message } | TransactionStatus::Dropped { message } => {
@@ -421,6 +455,11 @@ async fn broadcast(
             drain.nonce = None;
             metrics::counter!("dub_dotns_nonce_resync_total", "cause" => "unknown").increment(1);
             drain.pipe.unknown_run += 1;
+            if drain.pipe.breaker_open() {
+                // Timed from the end of the broadcast, which can outlast the
+                // probe interval waiting for its first status.
+                drain.pipe.last_probe = Some(Instant::now());
+            }
             if drain.pipe.unknown_run == BREAKER_AFTER {
                 metrics::gauge!("dub_dotns_breaker_open").set(1.0);
                 tracing::error!(
@@ -690,8 +729,53 @@ enum Found {
     },
 }
 
+/// How long one sweep may spend reading the chain, as a share of the
+/// finalization timeout: the pass's stall bound is twice that timeout, and the
+/// rest of the pass can wait up to a full one on a watch.
+fn sweep_limit(cx: &Cx<'_>) -> Duration {
+    cx.finalize_timeout / 4
+}
+
+/// What a sweep read reports when the sweep's time limit runs out first.
+const SWEEP_TIMED_OUT: &str = "the sweep's time limit ran out";
+
+/// Run one of the sweep's chain reads, unless it outlasts `deadline`. Only
+/// chain reads are bounded this way, never an outbox write, so the sweep is
+/// never cut off between a fence and its write.
+async fn within<T>(
+    deadline: Instant,
+    read: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    tokio::time::timeout_at(deadline.into(), read)
+        .await
+        .unwrap_or_else(|_| Err(anyhow::anyhow!(SWEEP_TIMED_OUT)))
+}
+
+/// A block's raw `System.Events`, unless the read outlasts `deadline`.
+async fn raw_events_within(chain: &AssetHub, block: H256, deadline: Instant) -> RawEvents {
+    tokio::time::timeout_at(deadline.into(), chain.raw_events(block))
+        .await
+        .unwrap_or_else(|_| RawEvents::Transient(SWEEP_TIMED_OUT.into()))
+}
+
+/// The client at `block`, to decode its events with.
+async fn at_block(
+    chain: &AssetHub,
+    block: H256,
+) -> anyhow::Result<
+    subxt::client::ClientAtBlock<
+        chain_types::AssetHubConfig,
+        subxt::client::OnlineClientAtBlockImpl<chain_types::AssetHubConfig>,
+    >,
+> {
+    Ok(chain.online().at_block(block).await?)
+}
+
 /// Settle `SUBMITTING` rows no watch follows, from chain evidence alone. At
-/// most once per poll interval.
+/// most once per poll interval, and for at most [`sweep_limit`]: a slow RPC
+/// must not push the pass past the lane's stall bound, which would restart the
+/// lane before the sweep got anywhere. What a sweep cut short has read stays
+/// cached, so the next one resumes from there.
 async fn sweep(drain: &mut Drain<Dotns>, cx: &Cx<'_>, chain: &AssetHub) -> Result<(), WriterError> {
     if drain
         .pipe
@@ -700,7 +784,9 @@ async fn sweep(drain: &mut Drain<Dotns>, cx: &Cx<'_>, chain: &AssetHub) -> Resul
     {
         return Ok(());
     }
-    drain.pipe.last_sweep = Some(Instant::now());
+    let started = Instant::now();
+    drain.pipe.last_sweep = Some(started);
+    let deadline = started + sweep_limit(cx);
 
     let in_flight = outbox::dotns_in_flight(cx.pool).await?;
     let mut legacy = Vec::new();
@@ -724,10 +810,22 @@ async fn sweep(drain: &mut Drain<Dotns>, cx: &Cx<'_>, chain: &AssetHub) -> Resul
     metrics::gauge!("dub_dotns_unresolved").set(unresolved as f64);
     if unresolved == 0 {
         drain.pipe.bodies.clear();
+        drain.pipe.unreadable.clear();
         return Ok(());
     }
+    // A transaction no longer waiting has nothing left to count.
+    drain.pipe.unreadable.retain(|hash, _| {
+        groups
+            .keys()
+            .any(|tx_hash| parse_hash(tx_hash) == Some(*hash))
+    });
 
-    let (finalized, finalized_nonce) = match chain.finalized_evidence(cx.signer_account).await {
+    let (finalized, finalized_nonce) = match within(
+        deadline,
+        chain.finalized_evidence(cx.signer_account),
+    )
+    .await
+    {
         Ok(evidence) => evidence,
         Err(e) => {
             tracing::warn!(error = %e, "dotns sweep could not read the finalized head; retrying");
@@ -744,7 +842,7 @@ async fn sweep(drain: &mut Drain<Dotns>, cx: &Cx<'_>, chain: &AssetHub) -> Resul
                 .map(|candidate| (row.reservation.full_username.as_str(), candidate))
         })
         .collect();
-    let owners = match chain.owners(&claims).await {
+    let owners = match within(deadline, chain.owners(&claims)).await {
         Ok(owners) => owners,
         Err(e) => {
             tracing::warn!(error = %e, "dotns sweep owner read failed; retrying");
@@ -762,11 +860,18 @@ async fn sweep(drain: &mut Drain<Dotns>, cx: &Cx<'_>, chain: &AssetHub) -> Resul
         .collect();
 
     if !legacy.is_empty() {
-        release_legacy(drain, cx, chain, &legacy, finalized_nonce, &owned).await?;
+        release_legacy(drain, cx, chain, &legacy, finalized_nonce, &owned, deadline).await?;
     }
 
     let mut budget = SWEEP_BLOCKS_PER_PASS;
     for (tx_hash, rows) in &groups {
+        if Instant::now() >= deadline {
+            tracing::warn!(
+                limit_secs = sweep_limit(cx).as_secs(),
+                "dotns sweep stopped at its time limit; the next one resumes from what it read"
+            );
+            break;
+        }
         let Some(hash) = parse_hash(tx_hash) else {
             continue;
         };
@@ -793,6 +898,7 @@ async fn sweep(drain: &mut Drain<Dotns>, cx: &Cx<'_>, chain: &AssetHub) -> Resul
             (finalized, finalized_nonce),
             &owned,
             &mut budget,
+            deadline,
         )
         .await;
         drain.fence = None;
@@ -821,6 +927,7 @@ async fn settle_group(
     (finalized, finalized_nonce): (u64, u64),
     owned: &HashSet<i64>,
     budget: &mut usize,
+    deadline: Instant,
 ) -> Result<(), WriterError> {
     // Whether it was a bare call or a batch is what was signed, not how many of
     // its rows are still waiting: some may have moved on.
@@ -848,10 +955,23 @@ async fn settle_group(
     }
 
     let end = (signing.birth_block + DOTNS_TX_MORTALITY_BLOCKS).min(finalized);
-    match find(drain, chain, hash, signing.birth_block, end, hint, budget).await {
-        Found::At { block, index } => match chain.raw_events(block).await {
+    let found = find(
+        drain,
+        chain,
+        hash,
+        (signing.birth_block, end),
+        hint,
+        budget,
+        deadline,
+    )
+    .await;
+    if !matches!(found, Found::Incomplete { .. }) {
+        drain.pipe.unreadable.remove(&hash);
+    }
+    match found {
+        Found::At { block, index } => match raw_events_within(chain, block, deadline).await {
             RawEvents::Read(bytes) => {
-                let at = match chain.online().at_block(block).await {
+                let at = match within(deadline, at_block(chain, block)).await {
                     Ok(at) => at,
                     Err(e) => {
                         tracing::warn!(tx = ?hash, error = %e, "dotns sweep: metadata unreadable; retrying");
@@ -960,15 +1080,36 @@ async fn settle_group(
             released("not_included");
             Ok(())
         }
-        Found::Incomplete { unreadable } => {
-            if unreadable {
-                metrics::counter!("dub_dotns_sweep_unreadable_total").increment(1);
+        Found::Incomplete { unreadable: false } => Ok(()),
+        Found::Incomplete { unreadable: true } => {
+            metrics::counter!("dub_dotns_sweep_unreadable_total").increment(1);
+            let runs = drain.pipe.unreadable.entry(hash).or_default();
+            *runs += 1;
+            if *runs < UNREADABLE_SWEEPS_BEFORE_RETRY {
                 tracing::warn!(
                     tx = ?hash,
+                    sweeps = *runs,
                     "dotns sweep could not read a block body in the transaction's window; \
-                     its rows stay SUBMITTING (does the Asset Hub RPC node prune blocks?)"
+                     its rows stay SUBMITTING for now (does the Asset Hub RPC node prune blocks?)"
                 );
+                return Ok(());
             }
+            // The transaction is decided, so it can no longer land, and no row
+            // here is owned by its candidate: whatever it did, sending the
+            // rows again cannot register a name twice. The attempt its
+            // broadcast counted stays spent.
+            drain.pipe.unreadable.remove(&hash);
+            tracing::warn!(
+                tx = ?hash,
+                sweeps = UNREADABLE_SWEEPS_BEFORE_RETRY,
+                "dotns sweep gave up on an unreadable block body; retrying the transaction's rows"
+            );
+            for (r, _) in rows {
+                drain
+                    .record(cx, r, Outcome::Retry("decided, block body unreadable"))
+                    .await?;
+            }
+            released("body_unreadable");
             Ok(())
         }
     }
@@ -980,18 +1121,21 @@ async fn find(
     drain: &mut Drain<Dotns>,
     chain: &AssetHub,
     hash: H256,
-    from: u64,
-    to: u64,
+    (from, to): (u64, u64),
     hint: Option<&str>,
     budget: &mut usize,
+    deadline: Instant,
 ) -> Found {
     if let Some(block) = hint.and_then(parse_hash) {
         // Only a block on the finalized chain, inside the window, counts.
-        if let Ok(Some(number)) = chain.block_number(block).await {
+        if let Ok(Some(number)) = within(deadline, chain.block_number(block)).await {
             let canonical = (from..=to).contains(&number)
-                && matches!(chain.canonical_hash(number).await, Ok(Some(h)) if h == block);
+                && matches!(
+                    within(deadline, chain.canonical_hash(number)).await,
+                    Ok(Some(h)) if h == block
+                );
             if canonical {
-                if let Ok(Some(hashes)) = chain.extrinsic_hashes(block).await {
+                if let Ok(Some(hashes)) = within(deadline, chain.extrinsic_hashes(block)).await {
                     if let Some(index) = hashes.iter().position(|h| *h == hash) {
                         return Found::At {
                             block,
@@ -1009,14 +1153,16 @@ async fn find(
                 return Found::Incomplete { unreadable };
             }
             *budget -= 1;
-            match read_body(chain, number).await {
-                Some(body) => {
+            match read_body(chain, number, deadline).await {
+                BodyRead::Read(body) => {
                     slot.insert(body);
                 }
-                None => {
+                BodyRead::Unreadable => {
                     unreadable = true;
                     continue;
                 }
+                // Slow is not unreadable: the next sweep reads it again.
+                BodyRead::TimedOut => return Found::Incomplete { unreadable },
             }
         }
         let body = &drain.pipe.bodies[&number];
@@ -1034,12 +1180,27 @@ async fn find(
     }
 }
 
-/// A finalized block's body, or `None` when it cannot be read now. A failed
-/// read is never cached.
-async fn read_body(chain: &AssetHub, number: u64) -> Option<Body> {
-    let hash = chain.canonical_hash(number).await.ok()??;
-    let extrinsics = chain.extrinsic_hashes(hash).await.ok()??;
-    Some(Body { hash, extrinsics })
+/// What reading one finalized block body came to.
+enum BodyRead {
+    Read(Body),
+    /// The node did not have it, or the read failed.
+    Unreadable,
+    /// The sweep's time limit ran out first.
+    TimedOut,
+}
+
+/// A finalized block's body. A failed read is never cached.
+async fn read_body(chain: &AssetHub, number: u64, deadline: Instant) -> BodyRead {
+    let read = async {
+        let hash = chain.canonical_hash(number).await.ok()??;
+        let extrinsics = chain.extrinsic_hashes(hash).await.ok()??;
+        Some(Body { hash, extrinsics })
+    };
+    match tokio::time::timeout_at(deadline.into(), read).await {
+        Ok(Some(body)) => BodyRead::Read(body),
+        Ok(None) => BodyRead::Unreadable,
+        Err(_) => BodyRead::TimedOut,
+    }
 }
 
 /// Release rows from before the pipelined lane, whose immortal transactions
@@ -1051,8 +1212,9 @@ async fn release_legacy(
     rows: &[DotnsInFlight],
     finalized_nonce: u64,
     owned: &HashSet<i64>,
+    deadline: Instant,
 ) -> Result<(), WriterError> {
-    match chain.next_nonce(cx.signer_account).await {
+    match within(deadline, chain.next_nonce(cx.signer_account)).await {
         Ok(next) if next == finalized_nonce => {}
         Ok(_) => return Ok(()),
         Err(e) => {
@@ -1147,6 +1309,60 @@ mod tests {
         assert!(pipe.is_quiet());
         assert_ne!(pipe.generation, stale);
         assert!(pipe.rx.try_recv().is_err(), "queued messages are dropped");
+    }
+
+    #[test]
+    fn a_restart_keeps_what_the_sweep_has_read() {
+        let mut pipe = Pipeline::new(4, Duration::from_secs(2), None);
+        pipe.bodies.insert(
+            7,
+            Body {
+                hash: H256([7; 32]),
+                extrinsics: Vec::new(),
+            },
+        );
+        pipe.unreadable.insert(H256([1; 32]), 3);
+        pipe.reset();
+        assert!(
+            pipe.bodies.contains_key(&7),
+            "a finalized body read before a restart is not read again"
+        );
+        assert_eq!(pipe.unreadable.get(&H256([1; 32])), Some(&3));
+    }
+
+    #[test]
+    fn the_open_breaker_backs_off_its_probes() {
+        let mut pipe = Pipeline::new(4, Duration::from_secs(2), None);
+        pipe.unknown_run = BREAKER_AFTER;
+        assert_eq!(
+            pipe.probe_interval(),
+            FIRST_STATUS,
+            "never shorter than a probe can take to go unanswered"
+        );
+        pipe.unknown_run += 1;
+        assert_eq!(pipe.probe_interval(), FIRST_STATUS * 2);
+        pipe.unknown_run += 1;
+        assert_eq!(pipe.probe_interval(), FIRST_STATUS * 4);
+        pipe.unknown_run = u32::MAX;
+        assert_eq!(pipe.probe_interval(), PROBE_INTERVAL_MAX);
+    }
+
+    #[test]
+    fn an_unanswered_probe_holds_the_lane_past_its_own_length() {
+        let link = super::super::link::DotnsLink::new("wss://example.invalid".into(), [0; 32]);
+        let mut drain: Drain<Dotns> = Drain::new(3, link);
+        drain.pipe = Pipeline::new(4, Duration::from_secs(2), None);
+        drain.pipe.unknown_run = BREAKER_AFTER + 1;
+        // The probe went unanswered for FIRST_STATUS, longer than `poll`.
+        drain.pipe.last_probe = Instant::now().checked_sub(FIRST_STATUS + Duration::from_secs(1));
+        assert_eq!(hold(&drain), Some("breaker open"));
+
+        drain.pipe.last_probe = Instant::now().checked_sub(FIRST_STATUS * 2);
+        assert_eq!(
+            hold(&drain),
+            None,
+            "the next probe goes out once the wait is over"
+        );
     }
 
     #[tokio::test]
