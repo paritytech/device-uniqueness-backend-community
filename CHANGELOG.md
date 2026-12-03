@@ -140,6 +140,13 @@ the dotNS entries below.
 
 ### Added
 
+- **`DEVICE_CHECK_IOS_ENFORCE`**: the iOS DeviceCheck gate's posture, no longer
+  tied to `ENFORCE_AUTH`. iOS uniqueness can now be enforced while attestation
+  is still soft, or left advisory under hard attestation. Unset, it inherits
+  `ENFORCE_AUTH` as before and logs a boot warning; the Helm chart requires it
+  whenever `DEVICE_CHECK_IOS_ENABLED` is `"true"`. Boot also warns when the gate
+  is enabled but advisory, and when it is enforced without hard attestation.
+  (security_findings#141)
 - `just dev-secrets` (`scripts/dev_secrets.sh`) writes a fresh JWT seed, its
   public key and, under `coturn`, a `TURN_SECRET` into `.env`.
 - **`GET /api/v1/version` reports the running build.** Every HTTP role, `all-in-one` included, answers `{version, commit, network}` for the binary that is running: the workspace version, the git commit it was built from, and its `DUB_NETWORK`. All three are compiled in, so a deployment setting can't change or disable them. Published images and release binaries record the commit; a build that does not pass `DUB_GIT_COMMIT` reports `commit: null`.
@@ -156,6 +163,12 @@ the dotNS entries below.
   DotnsGateway retry left one Asset Hub connection open every 30 s until the
   node refused new ones (`429 Too many connections`). The connections the
   writer and the API dial now close when their last client is dropped. (#121)
+
+### Deprecated
+
+- Leaving `DEVICE_CHECK_IOS_ENFORCE` unset while `DEVICE_CHECK_IOS_ENABLED` is
+  `true`. A later release will refuse to boot instead of inheriting
+  `ENFORCE_AUTH`; set it explicitly now. (security_findings#141)
 
 ## [0.9.0] - 2026-11-19
 
