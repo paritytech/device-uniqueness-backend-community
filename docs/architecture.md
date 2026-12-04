@@ -576,7 +576,8 @@ Operational invariants an agent must respect when touching the code.
   **ticket** key over the **decoded 32-byte account id** of `who` (substrate signing context), not
   the address string. Pools are keyed `(dim, network)`; FIFO by `created_at`. `ProofOfInk` is the
   only DIM. Rows stored under the retired `Game` DIM stay in the table, but nothing reads them:
-  a `Game` claim is answered `410 Gone` before any lookup. The api bin never
+  a `Game` claim is answered `410 Gone` before any lookup (still charged to the
+  per-subject rate limit, so a retrying old build is throttled with a 429). The api bin never
   touches the People Chain and holds no signing secret besides the pool rows it serves — chain
   RPC and the inviter secret belong only to the single-instance `invite-tickets-pool` bin.
   **`invite-tickets-pool` must not share a signing account with any other submitter** — two

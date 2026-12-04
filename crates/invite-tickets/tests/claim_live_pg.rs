@@ -59,13 +59,17 @@ async fn test_pool() -> sqlx::PgPool {
 }
 
 fn app_over(pool: sqlx::PgPool) -> axum::Router {
+    app_with_limit(pool, 1000)
+}
+
+fn app_with_limit(pool: sqlx::PgPool, rate_limit: u32) -> axum::Router {
     let key = SigningKey::from_bytes(&JWT_SEED);
     let config = Config {
         bind_addr: "127.0.0.1:0".parse().expect("valid addr"),
         database_url: "unused".to_string(),
         network: Network::Paseo,
         jwt_verifier: jwt_verify::Verifier::from_public_key(None, key.verifying_key().as_bytes()),
-        rate_limit: 1000,
+        rate_limit,
         rate_window: Duration::from_secs(60),
     };
     invite_tickets::routes(AppState::new(pool, config))
@@ -204,6 +208,30 @@ async fn race_loser_body_is_the_frozen_409() {
         serde_json::json!({ "error": "Ticket race lost" })
     );
     tx.rollback().await.expect("rollback");
+}
+
+/// Not ignored: a Game claim never reaches the database, so a lazy pool that
+/// never connects is enough.
+#[tokio::test]
+async fn retired_game_claims_are_still_rate_limited() {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://unused@127.0.0.1:1/unused")
+        .expect("lazy pool");
+    let app = app_with_limit(pool, 1);
+
+    let response = app
+        .clone()
+        .oneshot(claim_request_for("Game"))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), 410);
+
+    let response = app
+        .oneshot(claim_request_for("Game"))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), 429);
+    assert!(response.headers().contains_key("retry-after"));
 }
 
 #[tokio::test]

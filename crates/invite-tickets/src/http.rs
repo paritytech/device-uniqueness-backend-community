@@ -212,7 +212,7 @@ contended ticket.",
          example = json!({ "error": "Ticket race lost" })),
         (status = 410, description = "`dim` is `Game`. The People runtime no longer has Game \
 invitations (players join with lite or full personhood), so no Game ticket is issued. \
-Checked before any other field.",
+Checked before any other field, and still counted against the per-subject rate limit.",
          example = json!({ "error": crate::http::error::DIM_RETIRED_MESSAGE })),
         (status = 422, description = "Pool exhausted — no `available` ticket in the \
 `(dim, network)` pool.",
@@ -233,6 +233,9 @@ pub(crate) async fn claim_ticket(
     let body: serde_json::Value =
         serde_json::from_slice(&body).map_err(|_| AppError::MalformedJson)?;
     if names_retired_dim(&body) {
+        // Still charged to the subject: an old build retrying its Game claim
+        // in a loop is throttled with a 429 + `Retry-After`, as before.
+        check_rate_limit(&state, auth.subject).await?;
         return Err(AppError::DimRetired);
     }
     let request = validate_body(&body).map_err(AppError::InvalidBody)?;
