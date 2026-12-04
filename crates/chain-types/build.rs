@@ -5,7 +5,8 @@
 //! because two People runtimes: `testnet` is paseo-next-v2, `polkadot` is
 //! polkadot-test.
 
-/// Every accepted network, and whether its runtime has `Game` / `ProofOfInk`.
+/// Every accepted network, and whether its runtime has `ProofOfInk`
+/// invitations (the one DIM invite-tickets still mints).
 const NETWORKS: &[(&str, bool)] = &[("testnet", true), ("polkadot", false)];
 
 const DEFAULT_NETWORK: &str = "testnet";

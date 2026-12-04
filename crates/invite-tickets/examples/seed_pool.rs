@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Only on networks whose People runtime has Game and ProofOfInk
+// Only on networks whose People runtime has ProofOfInk invitations
 #[cfg(not(invite_tickets))]
 fn main() {
     eprintln!("seed_pool: this build's DUB_NETWORK has no invite tickets");
@@ -24,7 +24,7 @@ const DEV_INVITER: &str = "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY";
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);
-    let usage = "usage: seed_pool <Game|ProofOfInk> <westend2|paseo|polkadot> <count>";
+    let usage = "usage: seed_pool <ProofOfInk> <westend2|paseo|polkadot> <count>";
     let dim = Dim::from_str(&args.next().ok_or_else(|| anyhow::anyhow!(usage))?)
         .map_err(|()| anyhow::anyhow!(usage))?;
     let network = Network::from_str(&args.next().ok_or_else(|| anyhow::anyhow!(usage))?)

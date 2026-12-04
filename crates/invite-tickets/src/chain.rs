@@ -5,9 +5,7 @@ use anyhow::Context as _;
 use chain_client::WriterSigner;
 use chain_types::people;
 use chain_types::people::runtime_types::next_people_paseo_runtime::{ProxyType, RuntimeCall};
-use chain_types::people::runtime_types::{
-    indiv_pallet_game, indiv_pallet_proof_of_ink, pallet_utility,
-};
+use chain_types::people::runtime_types::{indiv_pallet_proof_of_ink, pallet_utility};
 use chain_types::{PeopleConfig, PeopleExtrinsicParamsBuilder};
 use subxt::tx::TransactionStatus;
 use subxt::utils::{AccountId32, MultiAddress};
@@ -49,14 +47,6 @@ impl PeopleChain {
     pub async fn available_invites(&self, dim: Dim, inviter: &AccountId32) -> anyhow::Result<u32> {
         let at = self.client.at_current_block().await?;
         let available = match dim {
-            Dim::Game => {
-                let address = people::storage().game().available_invites();
-                at.storage()
-                    .try_fetch(address, (*inviter,))
-                    .await?
-                    .map(|value| value.decode())
-                    .transpose()?
-            }
             Dim::ProofOfInk => {
                 let address = people::storage().proof_of_ink().available_invites();
                 at.storage()
@@ -168,12 +158,9 @@ pub struct FinalizedBatch {
     pub block_hash: String,
 }
 
-/// One `Game.set_invite_ticket` / `ProofOfInk.set_invite_ticket` inner call.
+/// One `ProofOfInk.set_invite_ticket` inner call.
 fn set_invite_ticket_call(dim: Dim, ticket: AccountId32) -> RuntimeCall {
     match dim {
-        Dim::Game => {
-            RuntimeCall::Game(indiv_pallet_game::pallet::Call::set_invite_ticket { ticket })
-        }
         Dim::ProofOfInk => {
             RuntimeCall::ProofOfInk(indiv_pallet_proof_of_ink::pallet::Call::set_invite_ticket {
                 ticket,
