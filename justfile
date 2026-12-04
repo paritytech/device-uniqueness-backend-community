@@ -29,7 +29,7 @@ lint:
 test:
     cargo test --workspace
 
-# Canonical deterministic live gate: 13 suites / 46 ignored tests against three
+# Canonical deterministic live gate: 13 suites / 47 ignored tests against three
 # per-run scratch Postgres containers. CI invokes the same script directly.
 test-live: test-live-db
 

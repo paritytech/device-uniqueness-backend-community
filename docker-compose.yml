@@ -340,7 +340,7 @@ services:
 
   # The invite-tickets services run under the `invite-tickets` profile
   # (COMPOSE_PROFILES=invite-tickets): only networks whose People runtime still
-  # has Game and ProofOfInk have them, and an image built for any other
+  # has ProofOfInk invitations have them, and an image built for any other
   # DUB_NETWORK rejects both roles. See .env.example, "network".
   #
   # invite-tickets owns its persistence independently: the ticket-pool table
@@ -443,7 +443,7 @@ services:
       # docs/deploy.md). The address keeps its dev default (//Bob's).
       INVITER_ADDRESS: ${INVITE_INVITER_ADDRESS:-5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty}
       INVITER_SIGNER_SURI: ${INVITE_INVITER_SIGNER_SURI:-}
-      POOL_DIMS: ${POOL_DIMS:-Game,ProofOfInk}
+      POOL_DIMS: ${POOL_DIMS:-ProofOfInk}
       POOL_TARGET_SIZE: ${POOL_TARGET_SIZE:-10000}
       POOL_BATCH_MAX: ${POOL_BATCH_MAX:-100}
       POOL_INTERVAL_SECS: ${POOL_INTERVAL_SECS:-6}
