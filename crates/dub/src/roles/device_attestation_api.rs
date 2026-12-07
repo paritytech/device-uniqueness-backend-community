@@ -5,6 +5,7 @@ use anyhow::Context as _;
 use secrecy::ExposeSecret as _;
 
 use device_attestation::chain::asset_hub::AssetHub;
+use device_attestation::chain::contract;
 use device_attestation::{db, routes, AppState, Config, Jwt, PeopleChain};
 
 pub async fn run() -> anyhow::Result<()> {
@@ -23,9 +24,14 @@ pub async fn run() -> anyhow::Result<()> {
 
     let jwt = Jwt::new(config.jwt_secret.expose_secret(), config.jwt_issuer.clone());
     let pool = db::connect(config.database_url.expose_secret()).await?;
-    let chain = PeopleChain::connect(&config.people_rpc_url).await?;
+    let chain = PeopleChain::connect(
+        &config.people_rpc_url,
+        &contract::api_people(config.queue_enabled),
+    )
+    .await?;
     tracing::info!("connected to People Chain");
-    let asset_hub = AssetHub::connect_for_reads(&config.asset_hub_rpc_url).await?;
+    let asset_hub =
+        AssetHub::connect(&config.asset_hub_rpc_url, &[contract::API_ASSET_HUB]).await?;
     tracing::info!("connected to Asset Hub");
 
     let bind_addr = config.bind_addr;

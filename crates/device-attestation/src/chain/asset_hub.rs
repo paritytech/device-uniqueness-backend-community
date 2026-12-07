@@ -21,7 +21,7 @@ use crate::chain::dotns::AssetHubAt;
 use crate::chain::dotns::Contracts;
 use crate::chain::people::ReservationState;
 use crate::chain::people::DISCRIMINATORS;
-use crate::{check_pallet_call_args, Pallet};
+use chain_types::contract::Contract;
 
 const PALLET: &str = "DotnsGateway";
 
@@ -205,21 +205,14 @@ pub struct AssetHub {
 }
 
 impl AssetHub {
-    pub async fn connect(url: &str) -> anyhow::Result<Self> {
+    /// Connects, and refuses a runtime that lacks anything in `contracts`
+    /// (see [`crate::chain::contract`]), naming every item that failed.
+    pub async fn connect(url: &str, contracts: &[Contract]) -> anyhow::Result<Self> {
         let this = Self::from_connection(chain_client::connect_asset_hub_with_rpc(url).await?);
-        this.check_reserve_name_shape()
-            .await
+        let at = this.client.at_current_block().await?;
+        chain_types::contract::check_all(at.metadata_ref(), contracts)
             .with_context(|| format!("Asset Hub at {url}"))?;
         Ok(this)
-    }
-
-    /// Connects for reads only, without the `reserve_name` shape check
-    /// [`Self::connect`] makes. For `device-attestation-api`, which reads
-    /// `LiteLabelOwner` for availability and never submits.
-    pub async fn connect_for_reads(url: &str) -> anyhow::Result<Self> {
-        Ok(Self::from_connection(
-            chain_client::connect_asset_hub_with_rpc(url).await?,
-        ))
     }
 
     fn from_connection(connection: Connection<AssetHubConfig>) -> Self {
@@ -250,16 +243,6 @@ impl AssetHub {
             .await
             .context("Asset Hub unreachable")?;
         Ok(())
-    }
-
-    async fn check_reserve_name_shape(&self) -> anyhow::Result<()> {
-        check_pallet_call_args(
-            &chain_types::asset_hub::metadata_arc(),
-            &self.client.at_current_block().await?.metadata(),
-            Pallet::DotnsGateway,
-            PALLET,
-            "reserve_name",
-        )
     }
 
     pub async fn lite_label_owner(&self, lite_label: &str) -> anyhow::Result<Option<[u8; 32]>> {

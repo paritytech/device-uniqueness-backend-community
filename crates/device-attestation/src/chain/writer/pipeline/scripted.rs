@@ -536,7 +536,8 @@ impl Fixture {
     }
 
     fn drain(window: usize) -> Drain<Dotns> {
-        let link = super::super::link::DotnsLink::new("wss://example.invalid".into(), [0; 32]);
+        let link =
+            super::super::link::DotnsLink::new("wss://example.invalid".into(), [0; 32], false);
         let mut drain: Drain<Dotns> = Drain::new(3, link);
         drain.pipe = Pipeline::new(window, Duration::from_millis(1), None);
         drain

@@ -217,6 +217,24 @@ process, or a database blip becomes a crash loop.
 
 Operational invariants an agent must respect when touching the code.
 
+- **Each role states what it relies on in each runtime, and checks it when it connects.** The list
+  is a `chain_types::contract::Contract`, written by hand: per item the pallet, the call (with its
+  argument names in the order the code encodes them), storage entry (with its number of keys),
+  constant, event or runtime API method. Where runtimes differ, a requirement lists the shapes the
+  code knows (`Resources::UsernameOwnerOf` and the reservation queue, or `Resources::Consumers`;
+  the gateway limits in storage, or as constants), and code-defined checks cover what names alone
+  do not: `attest`'s consumer registration (`AttestShape`) and the transaction extensions a signing
+  role must encode. A role checks only the contracts for what it does (the api's People contract
+  grows with `QUEUE_ENABLED`, the writer's Asset Hub one with `DOTNS_SETTLE_ENABLED`, the invite
+  pool's with `POOL_DIMS`) and refuses the runtime naming **every** item that failed. The contracts
+  live beside the code that uses them: `device_attestation::chain::contract`,
+  `username_indexer::gateway::CONTRACT`, `turn::proof::roots::CONTRACT` and
+  `invite_tickets::chain::contracts`. A change that reads or calls something new adds it there in
+  the same change; each contract has a test that the vendored metadata meets it. Which shape is
+  live is still read where it is used, per block, because a runtime can upgrade while a role runs.
+  Where a role does not stop on a chain problem, the check follows the same rule: the writer's
+  dotNS lane checks at each dial and parks, and turn's root refresher checks at each reconnect and
+  serves no roots, as for a genesis mismatch.
 - **Registration is an outbox.** `POST /api/v1/usernames` inserts a `RESERVED` row in
   `username_reservations` and returns `202`; `device-attestation-chain-writer` claims rows and submits the
   People Chain calls (`PeopleLite.attest` / `Resources.register_lite_person`), advancing
@@ -500,9 +518,9 @@ Operational invariants an agent must respect when touching the code.
   before any row is claimed. Everything else is runtime. Asset Hub is connected lazily on the
   first pass, not at boot, so an unreachable endpoint — an RPC bounce, a DNS blip, maintenance —
   leaves rows in `PENDING` and keeps People attesting, instead of crash-looping the process. The
-  `DotnsGateway::reserve_name` shape assertion sits on that same path. Both target Asset Hubs
-  currently expose the supported `signed_at` shape, but a runtime upgrade can change it at any
-  time, so it is asserted per connect and parks the lane rather than the writer.
+  lane's chain contract, `reserve_name`'s arguments included, is checked on that same path: a
+  runtime upgrade can change any of it, so it is checked at each dial and parks the lane rather
+  than the writer.
   `dub_dotns_lane_connected` is the signal.
 - **The writer can settle dotNS pending claims, and runs that inside the dotNS lane.** The gateway
   mints from a Root origin, which pallet-revive does not let deploy a contract, so a name whose

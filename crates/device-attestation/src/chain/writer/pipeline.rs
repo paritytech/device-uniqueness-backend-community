@@ -1385,7 +1385,8 @@ mod tests {
 
     #[test]
     fn an_unanswered_probe_holds_the_lane_past_its_own_length() {
-        let link = super::super::link::DotnsLink::new("wss://example.invalid".into(), [0; 32]);
+        let link =
+            super::super::link::DotnsLink::new("wss://example.invalid".into(), [0; 32], false);
         let mut drain: Drain<Dotns> = Drain::new(3, link);
         drain.pipe = Pipeline::new(4, Duration::from_secs(2), None);
         drain.pipe.unknown_run = BREAKER_AFTER + 1;
@@ -1403,7 +1404,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_watch_that_panics_is_no_longer_followed() {
-        let link = super::super::link::DotnsLink::new("wss://example.invalid".into(), [0; 32]);
+        let link =
+            super::super::link::DotnsLink::new("wss://example.invalid".into(), [0; 32], false);
         let mut drain: Drain<Dotns> = Drain::new(3, link);
         drain.pipe = Pipeline::new(4, Duration::from_secs(2), None);
         drain.nonce = Some(9);

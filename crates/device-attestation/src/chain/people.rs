@@ -11,7 +11,7 @@ use subxt_rpcs::{LegacyRpcMethods, RpcClient};
 
 use crate::chain::attest::AttestShape;
 use crate::chain::registry::Claim;
-use crate::{check_pallet_call_arg_names, extract_call_fields, Pallet};
+use chain_types::contract::Contract;
 
 /// The People Chain client pinned to one block.
 pub type PeopleAt = subxt::client::ClientAtBlock<
@@ -115,41 +115,27 @@ pub struct PeopleChain {
 }
 
 impl PeopleChain {
-    pub async fn connect(url: &str) -> anyhow::Result<Self> {
+    /// Connects, and refuses a runtime that lacks anything in `contracts`
+    /// (see [`crate::chain::contract`]), naming every item that failed.
+    pub async fn connect(url: &str, contracts: &[Contract]) -> anyhow::Result<Self> {
         let connection = chain_client::connect_with_rpc(url).await?;
         let self_ = Self {
             _driver: Some(connection.driver),
             ..Self::from_parts(connection.client, connection.rpc)
         };
-        self_.check_attest_shape().await?;
+        let at = self_.client.at_current_block().await?;
+        chain_types::contract::check_all(at.metadata_ref(), contracts)
+            .with_context(|| format!("People at {url}"))?;
+        // Which shape is live is read again per pass, since the runtime can
+        // upgrade while we run.
+        if let Ok(shape) = AttestShape::try_from(at.metadata_ref()) {
+            tracing::info!(
+                ?shape,
+                payload_version = %shape.payload_version(),
+                "connected People runtime's attest shape"
+            );
+        }
         Ok(self_)
-    }
-
-    /// Refuses to start against a runtime whose `attest` this backend cannot
-    /// build: the arguments must be the vendored ones by name, and the consumer
-    /// registration one of the two shapes [`AttestShape`] knows. Which of the
-    /// two is read again per pass, since the runtime can upgrade while we run.
-    async fn check_attest_shape(&self) -> anyhow::Result<()> {
-        let vendored_call = extract_call_fields(
-            &chain_types::metadata_arc(),
-            PALLET,
-            "attest",
-            /* vendored= */ true,
-        )?;
-        let metadata = self.client.at_current_block().await?.metadata();
-        let call = extract_call_fields(&metadata, PALLET, "attest", /* vendored= */ false)?;
-        check_pallet_call_arg_names(
-            vendored_call.fields.as_slice(),
-            Pallet::PeopleLite,
-            call.fields.as_slice(),
-        )?;
-        let shape = AttestShape::try_from(&*metadata)?;
-        tracing::info!(
-            ?shape,
-            payload_version = %shape.payload_version(),
-            "connected People runtime's attest shape"
-        );
-        Ok(())
     }
 
     pub fn from_parts(client: OnlineClient<PeopleConfig>, rpc: RpcClient) -> Self {

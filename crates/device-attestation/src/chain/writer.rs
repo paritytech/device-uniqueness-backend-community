@@ -9,7 +9,7 @@ use subxt::utils::AccountId32;
 
 use chain_client::WriterSigner;
 
-use super::{lease, outbox::Guard, people::PeopleChain};
+use super::{contract, lease, outbox::Guard, people::PeopleChain};
 use crate::config::ConfigError;
 mod dotns;
 mod engine;
@@ -199,7 +199,7 @@ pub async fn run(config: WriterConfig) -> Result<(), WriterError> {
         "starting device-attestation-chain-writer"
     );
     let pool = crate::db::connect(config.database_url.expose_secret()).await?;
-    let chain = PeopleChain::connect(&config.people_rpc_url).await?;
+    let chain = PeopleChain::connect(&config.people_rpc_url, &[contract::WRITER_PEOPLE]).await?;
     let signer = WriterSigner::from_secret(config.signer_suri.expose_secret())?;
     let signer_account = AccountId32(signer.public_bytes());
     let proxy_for = signer
@@ -230,7 +230,7 @@ pub async fn run(config: WriterConfig) -> Result<(), WriterError> {
     let chain_for_lane = chain.clone();
     let config_attester = config.attester;
     let asset_hub_rpc = config.asset_hub_rpc_url.clone();
-    let dotns_link = DotnsLink::new(asset_hub_rpc, config_attester);
+    let dotns_link = DotnsLink::new(asset_hub_rpc, config_attester, config.settle.enabled);
     let passes = Passes::new(&config, dotns_link.subscribe());
     let settler = Settler::new(config.settle, config.signer_balance_floor_planck);
     let mut dotns = Drain::new(dotns_batch_max, dotns_link);

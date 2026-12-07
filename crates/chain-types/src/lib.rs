@@ -15,6 +15,8 @@
 //! is not needed: it has no invitations, so DUB makes no Game call.)
 
 use subxt::config::transaction_extensions as tx_ext;
+
+pub mod contract;
 #[allow(clippy::all, missing_docs, rustdoc::all)]
 #[cfg_attr(
     dub_network = "testnet",
@@ -282,6 +284,35 @@ extrinsic_params_builder! {
     |mortality, nonce, tip| (
         (), (), (), (), (), (), (), (), (), (), (), (), (),
         mortality, nonce, (), tip, (), (), (), (),
+    )
+}
+
+/// Checks that [`PeopleTransactionExtensions`] covers every transaction
+/// extension the People runtime in `metadata` requires (see
+/// [`contract::check_extensions`]).
+///
+/// # Errors
+///
+/// [`contract::ExtensionsError`] naming each extension the tuple lacks.
+pub fn check_people_extensions(
+    metadata: &subxt::Metadata,
+) -> Result<(), contract::ExtensionsError> {
+    contract::check_extensions::<PeopleTransactionExtensions<PeopleConfig>>("People", metadata)
+}
+
+/// Checks that [`AssetHubTransactionExtensions`] covers every transaction
+/// extension the Asset Hub runtime in `metadata` requires (see
+/// [`contract::check_extensions`]).
+///
+/// # Errors
+///
+/// [`contract::ExtensionsError`] naming each extension the tuple lacks.
+pub fn check_asset_hub_extensions(
+    metadata: &subxt::Metadata,
+) -> Result<(), contract::ExtensionsError> {
+    contract::check_extensions::<AssetHubTransactionExtensions<AssetHubConfig>>(
+        "Asset Hub",
+        metadata,
     )
 }
 

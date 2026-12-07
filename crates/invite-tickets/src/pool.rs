@@ -435,7 +435,7 @@ pub async fn run(config: MaintainerConfig) -> anyhow::Result<()> {
     };
 
     let pool = crate::db::connect(&config.database_url).await?;
-    let chain = PeopleChain::connect(&config.people_rpc_url).await?;
+    let chain = PeopleChain::connect(&config.people_rpc_url, &config.dims).await?;
     tracing::info!(
         people_rpc = %config.people_rpc_url,
         network = config.network.as_str(),

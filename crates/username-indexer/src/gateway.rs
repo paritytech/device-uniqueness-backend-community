@@ -12,6 +12,7 @@
 //! No Asset Hub API is generated: these types decode dynamically against the
 //! connected runtime's metadata, naming only the fields the indexer reads.
 
+use chain_types::contract::{Contract, Item, Requirement};
 use subxt::ext::scale_decode::DecodeAsType;
 use subxt::storage::DynamicAddress;
 use subxt::utils::AccountId32;
@@ -20,6 +21,19 @@ use crate::projection::{self, AssignedUsername, DecodeError};
 
 /// The pallet this module reads.
 const PALLET: &str = "DotnsGateway";
+
+/// What the indexer relies on in the Asset Hub runtime, checked when it
+/// connects (see [`chain_types::contract`]): the record it projects, and the
+/// events that announce a change to it.
+pub const CONTRACT: Contract = Contract {
+    chain: "Asset Hub",
+    requirements: &[
+        Requirement::One(Item::storage(PALLET, "AccountNames", 1)),
+        Requirement::One(Item::storage("System", "Events", 0)),
+        Requirement::One(Item::event(PALLET, "NameReserved")),
+        Requirement::One(Item::event(PALLET, "NameRegistered")),
+    ],
+};
 
 /// `DotnsGateway::AccountNames`, keyed by account.
 pub(crate) fn account_names() -> DynamicAddress<(AccountId32,), AccountNameRecord> {
@@ -135,6 +149,13 @@ pub(crate) fn accounts_from_events<T: subxt::Config>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_vendored_asset_hub_runtime_meets_the_contract() {
+        CONTRACT
+            .check(&chain_types::asset_hub::metadata_arc())
+            .unwrap();
+    }
 
     fn entry(label: &str, chat: Option<u8>) -> NameEntry {
         NameEntry {

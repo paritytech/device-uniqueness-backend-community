@@ -839,7 +839,9 @@ dependencies = [
 name = "chain-types"
 version = "0.10.0"
 dependencies = [
+ "scale-info",
  "subxt",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

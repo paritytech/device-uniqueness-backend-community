@@ -1,0 +1,674 @@
+// Copyright (C) 2026 Parity Technologies (UK) Ltd.
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What a role relies on in a chain's runtime, checked against the live
+//! metadata when the role connects.
+//!
+//! Each role lists the pallets' calls, storage entries, constants and events it
+//! uses, as a [`Contract`], and refuses to start when the connected runtime
+//! lacks one, naming every item that failed. The list is written by hand, not
+//! derived from vendored metadata, so it states what the code needs whatever
+//! runtime it meets.
+//!
+//! An item states only what the code depends on by name: a call's argument
+//! names in order (calls are encoded by name against the live types), a storage
+//! entry's number of keys, and that a constant or an event exists. Where
+//! runtimes differ, a [`Requirement::AnyOf`] lists the shapes the code knows;
+//! which one is live is still read where it is used (`AttestShape`, the gateway
+//! limits), since a runtime can upgrade while a role runs.
+//!
+//! [`check_extensions`] does the same for the transaction extensions a signed
+//! transaction must carry.
+
+use std::fmt;
+
+use scale_info::form::PortableForm;
+use scale_info::{PortableRegistry, TypeDef};
+use subxt::Metadata;
+
+/// One thing a role uses in one pallet, or one runtime API method.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Item {
+    /// The pallet that declares it, or the runtime API trait for a
+    /// [`Kind::RuntimeApi`].
+    pub pallet: &'static str,
+    /// What it is, and the shape the code relies on.
+    pub kind: Kind,
+}
+
+/// What an [`Item`] is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    /// A call, with its arguments' names in the order the code encodes them.
+    Call {
+        /// The call's name.
+        name: &'static str,
+        /// Its arguments' names, in order.
+        args: &'static [&'static str],
+    },
+    /// A storage entry, read with this many keys.
+    Storage {
+        /// The entry's name.
+        name: &'static str,
+        /// How many keys it is read with: 0 for a plain value.
+        keys: usize,
+    },
+    /// A constant.
+    Constant {
+        /// The constant's name.
+        name: &'static str,
+    },
+    /// An event the code matches by name.
+    Event {
+        /// The event's name.
+        name: &'static str,
+    },
+    /// A runtime API method, of the trait named in [`Item::pallet`].
+    RuntimeApi {
+        /// The method's name.
+        name: &'static str,
+    },
+}
+
+impl Item {
+    /// A call taking `args`, by name and in order.
+    #[must_use]
+    pub const fn call(
+        pallet: &'static str,
+        name: &'static str,
+        args: &'static [&'static str],
+    ) -> Self {
+        Self {
+            pallet,
+            kind: Kind::Call { name, args },
+        }
+    }
+
+    /// A storage entry read with `keys` keys.
+    #[must_use]
+    pub const fn storage(pallet: &'static str, name: &'static str, keys: usize) -> Self {
+        Self {
+            pallet,
+            kind: Kind::Storage { name, keys },
+        }
+    }
+
+    /// A constant.
+    #[must_use]
+    pub const fn constant(pallet: &'static str, name: &'static str) -> Self {
+        Self {
+            pallet,
+            kind: Kind::Constant { name },
+        }
+    }
+
+    /// An event.
+    #[must_use]
+    pub const fn event(pallet: &'static str, name: &'static str) -> Self {
+        Self {
+            pallet,
+            kind: Kind::Event { name },
+        }
+    }
+
+    /// A runtime API method of `api`.
+    #[must_use]
+    pub const fn runtime_api(api: &'static str, name: &'static str) -> Self {
+        Self {
+            pallet: api,
+            kind: Kind::RuntimeApi { name },
+        }
+    }
+
+    /// Why the runtime in `metadata` does not satisfy this item, if it does
+    /// not.
+    #[must_use]
+    pub fn mismatch(&self, metadata: &Metadata) -> Option<String> {
+        if let Kind::RuntimeApi { name } = self.kind {
+            let Some(api) = metadata.runtime_api_trait_by_name(self.pallet) else {
+                return Some("the runtime has no such runtime API".to_owned());
+            };
+            return api
+                .method_by_name(name)
+                .is_none()
+                .then(|| "no such method".to_owned());
+        }
+        let Some(pallet) = metadata.pallet_by_name(self.pallet) else {
+            return Some("the runtime has no such pallet".to_owned());
+        };
+        match self.kind {
+            Kind::Call { name, args } => {
+                let Some(call) = pallet.call_variant_by_name(name) else {
+                    return Some("no such call".to_owned());
+                };
+                let found: Vec<&str> = call
+                    .fields
+                    .iter()
+                    .map(|field| field.name.as_deref().unwrap_or("<unnamed>"))
+                    .collect();
+                (found != args).then(|| {
+                    format!(
+                        "takes [{}], the code encodes [{}]",
+                        found.join(", "),
+                        args.join(", ")
+                    )
+                })
+            }
+            Kind::Storage { name, keys } => {
+                let Some(entry) = pallet
+                    .storage()
+                    .and_then(|storage| storage.entry_by_name(name))
+                else {
+                    return Some("no such storage entry".to_owned());
+                };
+                let found = entry.keys().len();
+                (found != keys)
+                    .then(|| format!("has {found} key(s), the code reads it with {keys}"))
+            }
+            Kind::Constant { name } => pallet
+                .constant_by_name(name)
+                .is_none()
+                .then(|| "no such constant".to_owned()),
+            Kind::Event { name } => pallet
+                .event_variants()
+                .is_none_or(|events| events.iter().all(|event| event.name != name))
+                .then(|| "no such event".to_owned()),
+            Kind::RuntimeApi { .. } => unreachable!("handled above"),
+        }
+    }
+}
+
+impl fmt::Display for Item {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (what, name) = match self.kind {
+            Kind::Call { name, .. } => ("call", name),
+            Kind::Storage { name, .. } => ("storage", name),
+            Kind::Constant { name } => ("constant", name),
+            Kind::Event { name } => ("event", name),
+            Kind::RuntimeApi { name } => ("runtime API", name),
+        };
+        write!(f, "{}::{name} ({what})", self.pallet)
+    }
+}
+
+/// One entry of a [`Contract`].
+#[derive(Debug, Clone, Copy)]
+pub enum Requirement {
+    /// The runtime must have this item.
+    One(Item),
+    /// The runtime must have every item of at least one of these shapes. Each
+    /// shape is named, for the error.
+    AnyOf(&'static [Shape]),
+    /// A check written in code, for what names alone do not capture: the shape
+    /// of a call's argument, or the transaction extensions.
+    Check {
+        /// What it checks, for the error.
+        name: &'static str,
+        /// Why the runtime fails the check, if it does.
+        check: fn(&Metadata) -> Result<(), String>,
+    },
+}
+
+/// One of the shapes a [`Requirement::AnyOf`] accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shape {
+    /// What the shape is, as an operator would recognise it.
+    pub name: &'static str,
+    /// Everything the shape has.
+    pub items: &'static [Item],
+}
+
+/// What a role relies on in one chain's runtime.
+#[derive(Debug, Clone, Copy)]
+pub struct Contract {
+    /// The chain, for the error: `People` or `Asset Hub`.
+    pub chain: &'static str,
+    /// Everything the role uses there.
+    pub requirements: &'static [Requirement],
+}
+
+/// The runtime lacks something a role relies on.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "the connected {chain} runtime lacks what this role relies on:\n  {}",
+    .failures.join("\n  ")
+)]
+pub struct ContractError {
+    /// The chain the contract is for.
+    pub chain: &'static str,
+    /// One line per requirement that failed, naming the item.
+    pub failures: Vec<String>,
+}
+
+impl Contract {
+    /// Checks every requirement against `metadata`, and reports all that fail.
+    ///
+    /// # Errors
+    ///
+    /// [`ContractError`] naming each failed item.
+    pub fn check(&self, metadata: &Metadata) -> Result<(), ContractError> {
+        let failures: Vec<String> = self
+            .requirements
+            .iter()
+            .filter_map(|requirement| requirement_failure(requirement, metadata))
+            .collect();
+        if failures.is_empty() {
+            Ok(())
+        } else {
+            Err(ContractError {
+                chain: self.chain,
+                failures,
+            })
+        }
+    }
+
+    /// Every item the contract names, in every shape.
+    #[must_use]
+    pub fn items(&self) -> Vec<&'static Item> {
+        let mut items = Vec::new();
+        for requirement in self.requirements {
+            match requirement {
+                Requirement::One(item) => items.push(item),
+                Requirement::AnyOf(shapes) => {
+                    items.extend(shapes.iter().flat_map(|shape| shape.items.iter()));
+                }
+                Requirement::Check { .. } => {}
+            }
+        }
+        items
+    }
+}
+
+/// Checks every contract in `contracts`, all for the same chain, and reports
+/// every failure once.
+///
+/// # Errors
+///
+/// [`ContractError`] naming each failed item.
+pub fn check_all(metadata: &Metadata, contracts: &[Contract]) -> Result<(), ContractError> {
+    let mut failures: Vec<String> = Vec::new();
+    for contract in contracts {
+        if let Err(error) = contract.check(metadata) {
+            for failure in error.failures {
+                if !failures.contains(&failure) {
+                    failures.push(failure);
+                }
+            }
+        }
+    }
+    match contracts.first() {
+        Some(first) if !failures.is_empty() => Err(ContractError {
+            chain: first.chain,
+            failures,
+        }),
+        _ => Ok(()),
+    }
+}
+
+fn requirement_failure(requirement: &Requirement, metadata: &Metadata) -> Option<String> {
+    match requirement {
+        Requirement::One(item) => item.mismatch(metadata).map(|why| format!("{item}: {why}")),
+        Requirement::AnyOf(shapes) => {
+            let mut why_not = Vec::with_capacity(shapes.len());
+            for shape in *shapes {
+                let missing: Vec<String> = shape
+                    .items
+                    .iter()
+                    .filter_map(|item| item.mismatch(metadata).map(|why| format!("{item}: {why}")))
+                    .collect();
+                if missing.is_empty() {
+                    return None;
+                }
+                why_not.push(format!("{}: {}", shape.name, missing.join("; ")));
+            }
+            Some(format!(
+                "none of the known shapes matches ({})",
+                why_not.join(" | ")
+            ))
+        }
+        Requirement::Check { name, check } => {
+            check(metadata).err().map(|why| format!("{name}: {why}"))
+        }
+    }
+}
+
+/// The transaction extensions of a People runtime are all ones
+/// [`crate::PeopleTransactionExtensions`] can encode. For roles that sign on
+/// People.
+pub const PEOPLE_SIGNING: Requirement = Requirement::Check {
+    name: "transaction extensions",
+    check: |metadata| crate::check_people_extensions(metadata).map_err(|error| error.to_string()),
+};
+
+/// The transaction extensions of an Asset Hub runtime are all ones
+/// [`crate::AssetHubTransactionExtensions`] can encode. For roles that sign on
+/// Asset Hub.
+pub const ASSET_HUB_SIGNING: Requirement = Requirement::Check {
+    name: "transaction extensions",
+    check: |metadata| {
+        crate::check_asset_hub_extensions(metadata).map_err(|error| error.to_string())
+    },
+};
+
+/// The names of the transaction extensions a tuple of them can encode.
+pub trait ExtensionNames {
+    /// Each element's `NAME`, in order.
+    fn names() -> Vec<&'static str>;
+}
+
+macro_rules! impl_extension_names {
+    ($($ty:ident),+) => {
+        impl<$($ty),+> ExtensionNames for ($($ty,)+)
+        where
+            $($ty: subxt::ext::frame_decode::extrinsics::TransactionExtension<PortableRegistry>,)+
+        {
+            fn names() -> Vec<&'static str> {
+                vec![$($ty::NAME),+]
+            }
+        }
+    };
+}
+
+#[rustfmt::skip]
+const _: () = {
+    impl_extension_names!(A);
+    impl_extension_names!(A, B);
+    impl_extension_names!(A, B, C);
+    impl_extension_names!(A, B, C, D);
+    impl_extension_names!(A, B, C, D, E);
+    impl_extension_names!(A, B, C, D, E, F);
+    impl_extension_names!(A, B, C, D, E, F, G);
+    impl_extension_names!(A, B, C, D, E, F, G, H);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y);
+    impl_extension_names!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z);
+};
+
+/// The runtime's transaction extensions include ones a signed transaction must
+/// carry and this build cannot encode.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "the connected {chain} runtime declares transaction extensions this build \
+     cannot encode: {}. Every transaction this role signs would be refused.",
+    .missing.join(", ")
+)]
+pub struct ExtensionsError {
+    /// The chain checked.
+    pub chain: &'static str,
+    /// The runtime's extensions the tuple has no element for.
+    pub missing: Vec<String>,
+}
+
+/// Checks that `Extensions` covers every transaction extension a v4 signed
+/// transaction must carry on the runtime in `metadata`: those of extension
+/// version 0, which a v4 extrinsic is decoded with.
+///
+/// Mirrors what subxt does when it encodes: an extension whose value and
+/// implicit are both empty needs nothing, and one whose value is an `Option`
+/// and whose implicit is empty is encoded as `None`. Any other extension the
+/// tuple does not name fails every signing, so it fails here first.
+///
+/// # Errors
+///
+/// [`ExtensionsError`] naming each extension the tuple lacks.
+pub fn check_extensions<Extensions: ExtensionNames>(
+    chain: &'static str,
+    metadata: &Metadata,
+) -> Result<(), ExtensionsError> {
+    let ours = Extensions::names();
+    let types = metadata.types();
+    let missing: Vec<String> = metadata
+        .extrinsic()
+        .transaction_extensions_by_version(0)
+        .into_iter()
+        .flatten()
+        .filter(|extension| !ours.contains(&extension.identifier()))
+        .filter(|extension| {
+            let implicit_empty = is_empty(types, extension.additional_ty());
+            let value = extension.extra_ty();
+            !(implicit_empty && (is_empty(types, value) || is_option(types, value)))
+        })
+        .map(|extension| extension.identifier().to_owned())
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(ExtensionsError { chain, missing })
+    }
+}
+
+/// Whether the type encodes to no bytes.
+fn is_empty(types: &PortableRegistry, id: u32) -> bool {
+    let Some(ty) = types.resolve(id) else {
+        return false;
+    };
+    match &ty.type_def {
+        TypeDef::Composite(composite) => composite
+            .fields
+            .iter()
+            .all(|field| is_empty(types, field.ty.id)),
+        TypeDef::Tuple(tuple) => tuple.fields.iter().all(|field| is_empty(types, field.id)),
+        TypeDef::Array(array) => array.len == 0 || is_empty(types, array.type_param.id),
+        _ => false,
+    }
+}
+
+/// Whether the type is an `Option`.
+fn is_option(types: &PortableRegistry, id: u32) -> bool {
+    types
+        .resolve(id)
+        .is_some_and(|ty: &scale_info::Type<PortableForm>| {
+            ty.path.segments.last().map(String::as_str) == Some("Option")
+                && matches!(ty.type_def, TypeDef::Variant(_))
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{metadata_arc, Noop, PeopleConfig, PeopleTransactionExtensions};
+
+    const BATCH: Item = Item::call("Utility", "force_batch", &["calls"]);
+    const ACCOUNT: Item = Item::storage("System", "Account", 1);
+    const VERSION: Item = Item::constant("System", "Version");
+    const ITEM_COMPLETED: Item = Item::event("Utility", "ItemCompleted");
+    const NONCE: Item = Item::runtime_api("AccountNonceApi", "account_nonce");
+
+    const fn people(requirements: &'static [Requirement]) -> Contract {
+        Contract {
+            chain: "People",
+            requirements,
+        }
+    }
+
+    #[test]
+    fn a_runtime_with_every_item_passes() {
+        const CONTRACT: Contract = people(&[
+            Requirement::One(BATCH),
+            Requirement::One(ACCOUNT),
+            Requirement::One(VERSION),
+            Requirement::One(ITEM_COMPLETED),
+            Requirement::One(NONCE),
+        ]);
+        CONTRACT.check(&metadata_arc()).unwrap();
+    }
+
+    #[test]
+    fn each_failed_item_is_named() {
+        const CONTRACT: Contract = people(&[
+            Requirement::One(Item::call("Utility", "force_batch", &["calls", "extra"])),
+            Requirement::One(Item::storage("System", "Account", 2)),
+            Requirement::One(Item::constant("System", "NoSuchConstant")),
+            Requirement::One(Item::event("Utility", "NoSuchEvent")),
+            Requirement::One(Item::call("NoSuchPallet", "anything", &[])),
+            Requirement::One(Item::runtime_api("AccountNonceApi", "nonce")),
+            Requirement::One(Item::runtime_api("NoSuchApi", "anything")),
+            Requirement::One(BATCH),
+        ]);
+        let error = CONTRACT.check(&metadata_arc()).unwrap_err();
+        assert_eq!(
+            error.failures,
+            [
+                "Utility::force_batch (call): takes [calls], the code encodes [calls, extra]",
+                "System::Account (storage): has 1 key(s), the code reads it with 2",
+                "System::NoSuchConstant (constant): no such constant",
+                "Utility::NoSuchEvent (event): no such event",
+                "NoSuchPallet::anything (call): the runtime has no such pallet",
+                "AccountNonceApi::nonce (runtime API): no such method",
+                "NoSuchApi::anything (runtime API): the runtime has no such runtime API",
+            ]
+        );
+        assert!(error
+            .to_string()
+            .starts_with("the connected People runtime lacks"));
+    }
+
+    #[test]
+    fn any_of_passes_when_one_shape_is_complete() {
+        const CONTRACT: Contract = people(&[Requirement::AnyOf(&[
+            Shape {
+                name: "old",
+                items: &[Item::constant("System", "NoSuchConstant")],
+            },
+            Shape {
+                name: "new",
+                items: &[VERSION, ACCOUNT],
+            },
+        ])]);
+        CONTRACT.check(&metadata_arc()).unwrap();
+    }
+
+    #[test]
+    fn any_of_names_what_each_shape_lacks() {
+        const CONTRACT: Contract = people(&[Requirement::AnyOf(&[
+            Shape {
+                name: "old",
+                items: &[VERSION, Item::constant("System", "Gone")],
+            },
+            Shape {
+                name: "new",
+                items: &[Item::storage("System", "Gone", 0)],
+            },
+        ])]);
+        let error = CONTRACT.check(&metadata_arc()).unwrap_err();
+        assert_eq!(
+            error.failures,
+            [
+                "none of the known shapes matches (old: System::Gone (constant): no such \
+              constant | new: System::Gone (storage): no such storage entry)"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_failed_check_is_named() {
+        const CONTRACT: Contract = people(&[
+            Requirement::Check {
+                name: "always fine",
+                check: |_| Ok(()),
+            },
+            Requirement::Check {
+                name: "never fine",
+                check: |_| Err("because".to_owned()),
+            },
+        ]);
+        let error = CONTRACT.check(&metadata_arc()).unwrap_err();
+        assert_eq!(error.failures, ["never fine: because"]);
+    }
+
+    #[test]
+    fn check_all_reports_each_failure_once() {
+        const A: Contract = people(&[
+            Requirement::One(BATCH),
+            Requirement::One(Item::constant("System", "Gone")),
+        ]);
+        const B: Contract = people(&[Requirement::One(Item::constant("System", "Gone"))]);
+        let error = check_all(&metadata_arc(), &[A, B]).unwrap_err();
+        assert_eq!(
+            error.failures,
+            ["System::Gone (constant): no such constant"]
+        );
+        check_all(&metadata_arc(), &[]).unwrap();
+    }
+
+    #[test]
+    fn items_lists_every_shape() {
+        const CONTRACT: Contract = Contract {
+            chain: "People",
+            requirements: &[
+                Requirement::One(BATCH),
+                Requirement::AnyOf(&[
+                    Shape {
+                        name: "a",
+                        items: &[ACCOUNT],
+                    },
+                    Shape {
+                        name: "b",
+                        items: &[VERSION, ITEM_COMPLETED],
+                    },
+                ]),
+            ],
+        };
+        assert_eq!(
+            CONTRACT.items(),
+            [&BATCH, &ACCOUNT, &VERSION, &ITEM_COMPLETED]
+        );
+    }
+
+    #[test]
+    fn the_people_tuple_covers_the_vendored_runtime() {
+        crate::check_people_extensions(&metadata_arc()).unwrap();
+    }
+
+    #[test]
+    fn the_asset_hub_tuple_covers_the_vendored_runtime() {
+        crate::check_asset_hub_extensions(&crate::asset_hub::metadata_arc()).unwrap();
+    }
+
+    #[test]
+    fn a_tuple_lacking_a_required_extension_is_refused() {
+        // Only the signature: CheckNonce, CheckMortality and the rest that carry
+        // a value are missing, while the empty ones (CheckWeight, ...) are not
+        // reported.
+        type OnlySignature =
+            (subxt::config::transaction_extensions::VerifySignature<PeopleConfig>,);
+        let error = check_extensions::<OnlySignature>("People", &metadata_arc()).unwrap_err();
+        for required in [
+            "CheckNonce",
+            "CheckMortality",
+            "CheckSpecVersion",
+            "CheckGenesis",
+        ] {
+            assert!(error.missing.iter().any(|m| m == required), "{error}");
+        }
+        for empty in ["CheckWeight", "CheckNonZeroSender", "StorageWeightReclaim"] {
+            assert!(!error.missing.iter().any(|m| m == empty), "{error}");
+        }
+    }
+
+    #[test]
+    fn extension_names_follow_the_tuple() {
+        let names = <PeopleTransactionExtensions<PeopleConfig> as ExtensionNames>::names();
+        assert_eq!(names.first(), Some(&"UnitTransactionExtension"));
+        assert!(names.contains(&"VerifyMultiSignature"));
+        assert_eq!(
+            <(Noop<crate::CheckWeight>,) as ExtensionNames>::names(),
+            ["CheckWeight"]
+        );
+    }
+}

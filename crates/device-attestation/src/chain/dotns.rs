@@ -765,9 +765,12 @@ mod tests {
             .expect("32 bytes");
         let url = std::env::var("ASSET_HUB_RPC_URL")
             .unwrap_or_else(|_| "wss://paseo-asset-hub-next-rpc.polkadot.io".to_string());
-        let asset_hub = crate::chain::asset_hub::AssetHub::connect_for_reads(&url)
-            .await
-            .expect("live Asset Hub RPC");
+        let asset_hub = crate::chain::asset_hub::AssetHub::connect(
+            &url,
+            &[crate::chain::contract::API_ASSET_HUB],
+        )
+        .await
+        .expect("live Asset Hub RPC");
         let at = asset_hub
             .online()
             .at_current_block()

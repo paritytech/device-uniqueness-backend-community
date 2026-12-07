@@ -8,6 +8,27 @@ Pre-1.0, a breaking change bumps the **minor**. Pin an exact `vX.Y.Z`.
 
 ## [Unreleased]
 
+### Added
+
+- **Every role checks the chain runtimes it uses when it connects.** Each lists
+  the calls (by argument name, in encode order), storage entries (by key
+  count), constants, events and runtime APIs it relies on, and refuses a runtime
+  that lacks any, naming every item that failed. Signing roles also check that
+  the runtime's transaction extensions are all ones this build can encode.
+  - Where runtimes differ, the known shapes are accepted: People's device-name
+    items or `Resources::Consumers`; the gateway limits in storage or as
+    constants.
+  - The check grows with what is enabled: `QUEUE_ENABLED`,
+    `DOTNS_SETTLE_ENABLED`, `POOL_DIMS`.
+  - The writer's dotNS lane parks on a failed check instead of stopping, and
+    `turn-api`'s proof roots stop until it passes.
+  - This replaces the `attest` and `reserve_name` shape checks against the
+    vendored metadata. `reserve_name`'s argument **types** are no longer compared
+    with the vendored ones: the call is encoded by name against the live types.
+  - `registration-queue` no longer checks `attest`, which it never submits;
+    `username-indexer`, `turn-api` and `invite-tickets-pool` are checked for the
+    first time.
+
 **Upgrading.** Set `PEOPLE_SS58_PREFIX` for `username-indexer` (and
 `all-in-one`) before upgrading: `42` on paseo-next-v2 and previewnet, `0` on
 polkadot-test. Without it the indexer refuses to boot.

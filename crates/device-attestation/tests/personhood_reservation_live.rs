@@ -9,7 +9,7 @@ use device_attestation::chain::asset_hub::AssetHub;
 async fn an_unregistered_personhood_name_reads_as_free_on_the_dotns_contracts() {
     let url = std::env::var("ASSET_HUB_RPC_URL")
         .unwrap_or_else(|_| "wss://paseo-asset-hub-next-rpc.polkadot.io".to_string());
-    let asset_hub = AssetHub::connect_for_reads(&url)
+    let asset_hub = AssetHub::connect(&url, &[device_attestation::chain::contract::API_ASSET_HUB])
         .await
         .expect("live Asset Hub RPC");
 

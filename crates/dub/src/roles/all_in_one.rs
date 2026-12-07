@@ -8,6 +8,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use device_attestation::chain::asset_hub::AssetHub;
+use device_attestation::chain::contract;
 use secrecy::ExposeSecret as _;
 use serde_json::json;
 use tower_http::services::ServeDir;
@@ -66,11 +67,17 @@ pub async fn run() -> anyhow::Result<()> {
     #[cfg(invite_tickets)]
     let invite_pool = invite_tickets::db::connect(&invite_config.database_url).await?;
 
-    let attestation_chain =
-        device_attestation::PeopleChain::connect(&attestation_config.people_rpc_url).await?;
+    let attestation_chain = device_attestation::PeopleChain::connect(
+        &attestation_config.people_rpc_url,
+        &contract::api_people(attestation_config.queue_enabled),
+    )
+    .await?;
     tracing::info!("connected to People Chain");
-    let attestation_asset_hub =
-        AssetHub::connect_for_reads(&attestation_config.asset_hub_rpc_url).await?;
+    let attestation_asset_hub = AssetHub::connect(
+        &attestation_config.asset_hub_rpc_url,
+        &[contract::API_ASSET_HUB],
+    )
+    .await?;
     let indexer_chain = username_indexer::AssetHubChain::connect(
         &indexer_config.asset_hub_rpc_url,
         indexer_config.storage_page_size,

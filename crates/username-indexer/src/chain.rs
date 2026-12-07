@@ -29,6 +29,13 @@ pub enum ChainError {
     /// Online client metadata initialization failed.
     #[error("initializing Asset Hub client: {0}")]
     Initialize(#[source] BoxError),
+    /// The runtime lacks something the indexer reads.
+    #[error("Asset Hub at {url}: {source}")]
+    Contract {
+        url: String,
+        #[source]
+        source: chain_types::contract::ContractError,
+    },
     #[error("querying Asset Hub finalized snapshot: {0}")]
     Query(#[source] BoxError),
     /// `chain_getHeader` answered, but with no header at all.
@@ -47,8 +54,9 @@ pub struct AssetHubChain {
 }
 
 impl AssetHubChain {
-    /// Connect and configure bounded legacy storage paging. Accounts read
-    /// through this handle render with `people_ss58_prefix`.
+    /// Connect and configure bounded legacy storage paging, and refuse a
+    /// runtime that lacks what the indexer reads ([`crate::gateway::CONTRACT`]).
+    /// Accounts read through this handle render with `people_ss58_prefix`.
     pub async fn connect(
         url: &str,
         storage_page_size: u32,
@@ -68,6 +76,16 @@ impl AssetHubChain {
         let client = OnlineClient::from_backend(Arc::new(backend))
             .await
             .map_err(|source| ChainError::Initialize(Box::new(source)))?;
+        let at = client
+            .at_current_block()
+            .await
+            .map_err(|source| ChainError::Initialize(Box::new(source)))?;
+        crate::gateway::CONTRACT
+            .check(at.metadata_ref())
+            .map_err(|source| ChainError::Contract {
+                url: url.to_string(),
+                source,
+            })?;
         Ok(Self::from_parts(client, rpc_client, people_ss58_prefix))
     }
 

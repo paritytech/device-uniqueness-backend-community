@@ -4,11 +4,26 @@
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
+use chain_types::contract::{Contract, Item, Requirement};
 use chain_types::people;
 use chain_types::people::runtime_types::indiv_support::traits::reality::RingExponent;
 use subxt::ext::codec::Decode as _;
 use verifiable::ring::bandersnatch::BandersnatchVrfVerifiable;
 use verifiable::ring::RingDomainSize;
+
+/// What the root refresher relies on in the People runtime (see
+/// [`chain_types::contract`]): a collection's ring size, its current ring, and
+/// each ring's root and retained previous roots, read with the keys
+/// [`refresh`] builds.
+pub const CONTRACT: Contract = Contract {
+    chain: "People",
+    requirements: &[
+        Requirement::One(Item::storage("Members", "Collections", 1)),
+        Requirement::One(Item::storage("Members", "CurrentRingIndex", 1)),
+        Requirement::One(Item::storage("Members", "Root", 2)),
+        Requirement::One(Item::storage("Members", "OldRoots", 3)),
+    ],
+};
 
 /// Canonical personhood collections accepted by proof-authorized issuance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +190,19 @@ pub fn spawn_refresher(cache: Arc<RootCache>, config: RootsConfig) {
                 cache.clear();
                 continue;
             }
+            // Checked each time the refresher (re)connects, like the genesis, so
+            // a runtime upgrade that drops an item stops serving roots until one
+            // that has it again.
+            if let Err(error) = CONTRACT.check(api.metadata_ref()) {
+                tracing::error!(
+                    collection = %hex::encode(config.collection),
+                    %error,
+                    "proof root refresher: the runtime lacks what the refresher reads — refusing to serve roots"
+                );
+                interval.tick().await;
+                cache.clear();
+                continue;
+            }
             loop {
                 interval.tick().await;
                 match refresh(&api.online_client(), config.collection).await {
@@ -289,4 +317,14 @@ async fn refresh(
         domain,
         roots: Arc::new(roots),
     })
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::CONTRACT;
+
+    #[test]
+    fn the_vendored_people_runtime_meets_the_contract() {
+        CONTRACT.check(&chain_types::metadata_arc()).unwrap();
+    }
 }

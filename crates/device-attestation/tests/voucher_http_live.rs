@@ -126,12 +126,17 @@ async fn voucher_claim_is_instant_over_the_production_router() {
         .expect("connect and migrate");
     let rpc_url = std::env::var("PEOPLE_RPC_URL")
         .unwrap_or_else(|_| "wss://paseo-people-next-system-rpc.polkadot.io".to_string());
-    let chain = PeopleChain::connect(&rpc_url).await.expect("live RPC");
+    let chain = PeopleChain::connect(&rpc_url, &[device_attestation::chain::contract::API_PEOPLE])
+        .await
+        .expect("live RPC");
     let asset_hub_url = std::env::var("ASSET_HUB_RPC_URL")
         .unwrap_or_else(|_| "wss://paseo-asset-hub-next-rpc.polkadot.io".to_string());
-    let asset_hub = AssetHub::connect_for_reads(&asset_hub_url)
-        .await
-        .expect("live Asset Hub RPC");
+    let asset_hub = AssetHub::connect(
+        &asset_hub_url,
+        &[device_attestation::chain::contract::API_ASSET_HUB],
+    )
+    .await
+    .expect("live Asset Hub RPC");
 
     let mut config = Config::test_default();
     config.queue_enabled = true;

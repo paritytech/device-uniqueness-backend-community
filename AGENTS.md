@@ -58,6 +58,11 @@ Twelve crates today (plans may add more independently-deployable service crates)
   at different versions; the vendored blob is previewnet's 3006000), `polkadot` is `people-polkadot`
   (polkadot-test). Gate
   network-specific code on those cfgs; never read `DUB_NETWORK` at runtime.
+  Also holds `contract`: the types a role's chain contract is written in, the
+  boot-time check, and the transaction-extension coverage check. The contracts
+  themselves live in the service crates, beside the code that reads or calls the
+  items; anything new a change reads or calls goes into its role's contract in
+  the same change.
 - `chain-client` — reconnecting People Chain connection + the chain-writer signing key (`WriterSigner`); product-agnostic transport shared by the services.
 - `jwt-verify` — the cross-service auth contract: JWKS parsing, Ed25519 signing and verification, claims. It holds **both** halves, but only `device-attestation` is given `JWT_ED25519_SECRET`, so it is the only process that can construct the issuer; every other service builds a verifier from public key material alone. (The crate name predates the issuer moving in.)
 - `http-common` — shared axum primitives: the one JSON error envelope every service renders (`{error}`, plus a `fields` array of `{field, message}` on per-field validation failures), the JWT extractor, rate limiter, health, middleware stack, and fail-fast env helpers; consumed by invite-tickets. Also holds the two things **every** process installs: the metrics exporter (`metrics::spawn`) and the log subscriber (`telemetry::init`).

@@ -6,7 +6,10 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
 use crate::chain::asset_hub::{reserve_name_batch_cap, AssetHub, GatewayLimits, ValidityWindow};
+use chain_types::contract::Contract;
+
 use crate::chain::attest::AttestShape;
+use crate::chain::contract;
 use crate::chain::people::PeopleChain;
 use crate::signature::{account_signature_form, AccountSignatureForm, DOTNS_PALLET, PEOPLE_PALLET};
 
@@ -88,6 +91,8 @@ const DOTNS_RECONNECT_INTERVAL: Duration = Duration::from_secs(30);
 pub(super) struct DotnsLink {
     rpc_url: String,
     attester: [u8; 32],
+    /// What the lane relies on in the Asset Hub runtime, checked at each dial.
+    contracts: Vec<Contract>,
     connected: Option<AssetHub>,
     published: watch::Sender<Option<AssetHub>>,
     last_error: Option<String>,
@@ -129,21 +134,32 @@ impl DotnsLink {
     }
 }
 
-/// Dial Asset Hub and read the gateway limits and block weights once, so a
-/// runtime this backend cannot read parks the lane with that reason instead of
-/// failing every pass. Both are read again on each pass.
-async fn connect_asset_hub(url: &str) -> anyhow::Result<(AssetHub, GatewayLimits)> {
-    let client = AssetHub::connect(url).await?;
+/// Dial Asset Hub, check `contracts`, and read the gateway limits and block
+/// weights once, so a runtime this backend cannot use parks the lane with that
+/// reason instead of failing every pass. The limits and weights are read again
+/// on each pass.
+async fn connect_asset_hub(
+    url: &str,
+    contracts: &[Contract],
+) -> anyhow::Result<(AssetHub, GatewayLimits)> {
+    let client = AssetHub::connect(url, contracts).await?;
     let limits = client.gateway_limits().await?;
     client.max_extrinsic_weight().await?;
     Ok((client, limits))
 }
 
 impl DotnsLink {
-    pub(super) fn new(rpc_url: String, attester: [u8; 32]) -> Self {
+    /// `settle` adds what dotNS claim settlement relies on to the contract
+    /// checked at each dial.
+    pub(super) fn new(rpc_url: String, attester: [u8; 32], settle: bool) -> Self {
+        let mut contracts = vec![contract::WRITER_ASSET_HUB];
+        if settle {
+            contracts.push(contract::WRITER_ASSET_HUB_SETTLE);
+        }
         Self {
             rpc_url,
             attester,
+            contracts,
             connected: None,
             published: watch::Sender::new(None),
             last_error: None,
@@ -170,7 +186,7 @@ impl Link for DotnsLink {
             DotnsDial::Dial => {}
         }
         let rpc_url = self.rpc_url.clone();
-        match connect_asset_hub(&rpc_url).await {
+        match connect_asset_hub(&rpc_url, &self.contracts).await {
             Ok((chain, limits)) => {
                 tracing::info!(
                     asset_hub_rpc = %rpc_url,
@@ -249,7 +265,7 @@ mod tests {
     #[test]
     fn a_parked_dotns_lane_backs_off_and_logs_each_cause_once() {
         let t0 = Instant::now();
-        let mut lane = DotnsLink::new("wss://example.invalid".to_string(), [0u8; 32]);
+        let mut lane = DotnsLink::new("wss://example.invalid".to_string(), [0u8; 32], false);
 
         assert_eq!(lane.dial_state(t0), DotnsDial::Dial);
 
@@ -273,7 +289,7 @@ mod tests {
 
     #[test]
     fn an_unreadable_context_parks_a_connected_lane() {
-        let mut lane = DotnsLink::new("wss://example.invalid".to_string(), [0u8; 32]);
+        let mut lane = DotnsLink::new("wss://example.invalid".to_string(), [0u8; 32], false);
 
         lane.ctx_failed("decoding DotnsGateway::Limits");
 
