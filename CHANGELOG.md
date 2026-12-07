@@ -28,10 +28,10 @@ polkadot-test. Without it the indexer refuses to boot.
   first boot.
 - **Every chain connection logs the live runtime's `spec_name`** beside its
   `spec_version` and `transaction_version`.
-- **invite-tickets: Game invitation tickets are retired** (`testnet` builds),
-  following paritytech/individuality-community#284. That change removed
-  `Game.set_invite_ticket` and `sign_up_with_invite`, so joining a game takes
-  lite or full personhood. `ProofOfInk` is now the only DIM.
+- **invite-tickets: Game invitation tickets are retired** (`testnet` builds).
+  The People runtime no longer has `Game.set_invite_ticket` or
+  `sign_up_with_invite`, so joining a game takes devicehood or personhood.
+  `ProofOfInk` is now the only DIM.
   - `POST /api/v1/invitation-ticket/claim` with `"dim": "Game"` returns
     **`410 Gone`** (`{"error": "Game invitation tickets are retired. …"}`)
     before any other validation. Any other unknown `dim` still returns the
