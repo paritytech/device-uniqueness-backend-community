@@ -6,8 +6,8 @@
 //! Every device name is issued through the gateway, which records each
 //! account's labels in `AccountNames` (`account → {lite, full}`, each with the
 //! chat key the contracts hold) and announces every write with `NameReserved`
-//! or `NameRegistered`. The People runtime stops keeping usernames with
-//! paritytech/individuality-community#129, so this is the one place they live.
+//! or `NameRegistered`. Once the People runtime stops keeping usernames, this
+//! is the one place they live.
 //!
 //! No Asset Hub API is generated: these types decode dynamically against the
 //! connected runtime's metadata, naming only the fields the indexer reads.

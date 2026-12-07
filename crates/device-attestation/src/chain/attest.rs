@@ -5,7 +5,7 @@
 //! takes.
 //!
 //! `attest`'s last argument is an optional `LiteConsumerRegistrationParams`.
-//! In the older shape it carries the lite username and an optional reserved
+//! In the older shape it carries the device name and an optional reserved
 //! personhood name, and the consumer signature covers both. Once the runtime
 //! drops usernames from People, the struct is
 //! `{ signature, account, identifier_key }` and the signature covers
@@ -143,7 +143,7 @@ fn consumer_field_names(types: &PortableRegistry, option_type_id: u32) -> Option
 /// declaration is the only way to know which message it signs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PayloadVersion {
-    /// The consumer signature covers the lite username base and the optional
+    /// The consumer signature covers the device name's base and the optional
     /// reserved personhood name. Matches [`AttestShape::WithUsername`].
     V1,
     /// The consumer signature covers `(account, verifier, identifier_key)`

@@ -13,9 +13,9 @@ pub struct AssignedUsername {
     pub account_id_ss58: String,
     /// Opaque consumer communication identifier.
     pub identifier_key: [u8; 65],
-    /// Full on-chain lite username including its numeric suffix.
+    /// Full on-chain device name including its numeric suffix.
     pub lite_username: String,
-    /// Lite username portion before the last dot.
+    /// Device name portion before the last dot.
     pub lite_base: String,
     /// Decimal suffix after the last dot.
     pub lite_digits: String,
@@ -34,11 +34,11 @@ pub const PROJECTION_LOCK_ID: i64 = 0x7573_6572_6E61_6D65;
 /// Malformed consumer username data.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub(crate) enum DecodeError {
-    #[error("lite username is not valid UTF-8")]
+    #[error("device name is not valid UTF-8")]
     LiteUtf8,
     #[error("full username is not valid UTF-8")]
     FullUtf8,
-    #[error("lite username must contain a non-empty base and numeric suffix")]
+    #[error("device name must contain a non-empty base and numeric suffix")]
     LiteFormat,
     #[error("full username must not be empty")]
     EmptyFull,
