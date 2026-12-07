@@ -12,8 +12,7 @@
 //! `subxt metadata --url <people-rpc> --pallets <pallets> -f bytes -o crates/chain-types/metadata/metadata.<network>.scale`
 //! where `<pallets>` is `System,Balances,Utility,Proxy,People,PeopleLite,Resources,Members`,
 //! plus `ProofOfInk` on `testnet`; the `polkadot` runtime dropped it. (`Game`
-//! is no longer needed: its invitations went away in individuality-community
-//! #284, and with them the only Game call DUB made.)
+//! is not needed: it has no invitations, so DUB makes no Game call.)
 
 use subxt::config::transaction_extensions as tx_ext;
 #[allow(clippy::all, missing_docs, rustdoc::all)]
