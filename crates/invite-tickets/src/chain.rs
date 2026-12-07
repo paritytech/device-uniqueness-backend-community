@@ -253,9 +253,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_vendored_people_runtime_meets_the_contract_for_every_dim() {
+    fn the_runtime_with_invites_meets_the_contract_for_every_dim() {
         chain_types::contract::check_all(
-            &chain_types::metadata_arc(),
+            &chain_fixtures::People::NextPeoplePaseo3006000.metadata(),
             &contracts(&[Dim::ProofOfInk]),
         )
         .unwrap();
@@ -266,10 +266,7 @@ mod tests {
     /// refused at connect rather than on its first refill.
     #[test]
     fn a_runtime_the_generated_api_was_not_built_from_is_refused() {
-        let other = subxt::Metadata::decode_from(include_bytes!(
-            "../../chain-types/metadata/metadata.polkadot.scale"
-        ))
-        .unwrap();
+        let other = chain_fixtures::People::PeoplePolkadot2007001.metadata();
         let error = chain_types::contract::check_all(&other, &[POOL]).unwrap_err();
         let generated = error
             .failures
@@ -281,5 +278,24 @@ mod tests {
             "{generated}"
         );
         assert!(generated.contains("Proxy::proxy (call)"), "{generated}");
+    }
+
+    #[test]
+    fn a_runtime_without_proof_of_ink_is_refused_naming_it() {
+        for fixture in [
+            chain_fixtures::People::PeoplePolkadot2007001,
+            chain_fixtures::People::PeoplePolkadot2005003,
+        ] {
+            let error =
+                chain_types::contract::check_all(&fixture.metadata(), &[PROOF_OF_INK]).unwrap_err();
+            assert_eq!(
+                error.failures,
+                [
+                    "ProofOfInk::AvailableInvites (storage): the runtime has no such pallet",
+                    "ProofOfInk::set_invite_ticket (call): the runtime has no such pallet",
+                ],
+                "{fixture:?}"
+            );
+        }
     }
 }

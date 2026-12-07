@@ -31,7 +31,8 @@ use super::*;
 use crate::chain::lease;
 use crate::chain::outbox::{Guard, NewReservation};
 
-const SPEC_VERSION: u32 = 3_006_000;
+/// The scripted chain runs [`chain_fixtures::AssetHub::NextAssetHubPaseo3006000`].
+const SPEC_VERSION: u32 = chain_fixtures::AssetHub::NextAssetHubPaseo3006000.spec_version();
 const TRANSACTION_VERSION: u32 = 22;
 const LEASE: &str = "pipeline-scripted-test-writer";
 /// The same advisory lock `tests/dotns_live.rs` takes: both clear dotNS rows.
@@ -224,7 +225,7 @@ fn runtime_version() -> Vec<u8> {
 }
 
 async fn scripted_chain(state: Arc<Mutex<State>>) -> AssetHub {
-    let metadata = chain_types::asset_hub::metadata_arc();
+    let metadata = chain_fixtures::AssetHub::NextAssetHubPaseo3006000.metadata();
     let account_prefix = [
         sp_crypto_hashing::twox_128(b"System"),
         sp_crypto_hashing::twox_128(b"Account"),

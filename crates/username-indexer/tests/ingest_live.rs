@@ -1,28 +1,17 @@
 // Copyright (C) 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::sync::Arc;
-
 use sqlx::Row as _;
 use username_indexer::chain::AssetHubChain;
 use username_indexer::projection::PROJECTION_LOCK_ID;
 use username_indexer::{bootstrap, incremental, sync};
 
 async fn dead_chain_client() -> AssetHubChain {
-    use subxt_rpcs::client::mock_rpc_client::Json;
-    use subxt_rpcs::client::{MockRpcClient, RpcClient};
-
-    let mock = MockRpcClient::builder()
-        .method_handler("chain_getBlockHash", |_params| async {
-            Json(serde_json::json!(format!("0x{}", "00".repeat(32))))
-        })
-        .build();
-    let rpc = RpcClient::new(mock);
-    let backend = subxt::backend::LegacyBackend::builder().build(rpc.clone());
-    let client =
-        subxt::OnlineClient::<chain_types::AssetHubConfig>::from_backend(Arc::new(backend))
-            .await
-            .expect("offline client from mock backend");
+    let (client, rpc) = chain_fixtures::mock::client::<chain_types::AssetHubConfig>(
+        chain_fixtures::AssetHub::NextAssetHubPaseo3006000.bytes(),
+        |rpc| rpc,
+    )
+    .await;
     AssetHubChain::from_parts(client, rpc, 42)
 }
 

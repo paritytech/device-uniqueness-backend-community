@@ -124,16 +124,16 @@ pub(super) fn describe(bytes: &[u8], metadata: &ArcMetadata) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chain_types::people::runtime_types::sp_runtime::{
-        DispatchError as RuntimeDispatchError, ModuleError,
-    };
+    use chain_fixtures::People;
+    use subxt::dynamic::Value;
     use subxt::ext::scale_encode::EncodeAsType as _;
+    use subxt::Metadata;
 
-    fn encoded(error: RuntimeDispatchError) -> Vec<u8> {
-        let metadata = chain_types::metadata_arc();
+    /// `error` encoded as the runtime's own `DispatchError`.
+    fn encoded(metadata: &Metadata, error: Value) -> Vec<u8> {
         let ty = metadata
             .dispatch_error_ty()
-            .expect("vendored metadata declares a DispatchError type");
+            .expect("the runtime declares a DispatchError type");
         let mut out = Vec::new();
         error
             .encode_as_type_to(ty, metadata.types(), &mut out)
@@ -141,55 +141,83 @@ mod tests {
         out
     }
 
-    fn module_error(index: u8, error: u8) -> Vec<u8> {
-        encoded(RuntimeDispatchError::Module(ModuleError {
-            index,
-            error: [error, 0, 0, 0],
-        }))
+    /// `DispatchError::Module` for `pallet`'s `error`, with the indices this
+    /// runtime gives them.
+    fn module_error(metadata: &Metadata, pallet: &str, error: &str) -> Vec<u8> {
+        let pallet = metadata.pallet_by_name(pallet).expect("the pallet");
+        let error = pallet
+            .error_variants()
+            .and_then(|errors| errors.iter().find(|variant| variant.name == error))
+            .expect("the error")
+            .index;
+        module_error_at(metadata, pallet.error_index(), error)
+    }
+
+    fn module_error_at(metadata: &Metadata, index: u8, error: u8) -> Vec<u8> {
+        encoded(
+            metadata,
+            Value::unnamed_variant(
+                "Module",
+                [Value::named_composite([
+                    ("index", Value::u128(index.into())),
+                    ("error", Value::from_bytes([error, 0, 0, 0])),
+                ])],
+            ),
+        )
     }
 
     #[test]
     fn module_errors_resolve_to_pallet_and_variant_names() {
-        let metadata = chain_types::metadata_arc();
-
-        assert_eq!(
-            describe(&module_error(62, 1), &metadata),
-            "PeopleLite::InvalidAttestationSignature"
-        );
-        assert_eq!(
-            describe(&module_error(62, 3), &metadata),
-            "PeopleLite::AlreadyRegistered"
-        );
-        assert_eq!(
-            describe(&encoded(RuntimeDispatchError::BadOrigin), &metadata),
-            "BadOrigin"
-        );
+        for fixture in People::ALL {
+            let metadata = fixture.metadata();
+            for error in ["InvalidAttestationSignature", "AlreadyRegistered"] {
+                assert_eq!(
+                    describe(&module_error(&metadata, "PeopleLite", error), &metadata),
+                    format!("PeopleLite::{error}"),
+                    "{fixture:?}"
+                );
+            }
+            assert_eq!(
+                describe(
+                    &encoded(&metadata, Value::unnamed_variant("BadOrigin", [])),
+                    &metadata
+                ),
+                "BadOrigin",
+                "{fixture:?}"
+            );
+        }
     }
 
     #[test]
     fn proxy_failures_are_reported_with_a_named_reason() {
-        let metadata = chain_types::metadata_arc();
+        for fixture in People::ALL {
+            let metadata = fixture.metadata();
 
-        check_dispatch_result(&[0], &metadata).expect("Ok result");
+            check_dispatch_result(&[0], &metadata).expect("Ok result");
 
-        let mut err = vec![1];
-        err.extend_from_slice(&module_error(62, 3));
-        let reason = check_dispatch_result(&err, &metadata).expect_err("Err result");
-        assert_eq!(
-            reason.to_string(),
-            "proxied call failed: PeopleLite::AlreadyRegistered"
-        );
+            let mut err = vec![1];
+            err.extend_from_slice(&module_error(&metadata, "PeopleLite", "AlreadyRegistered"));
+            let reason = check_dispatch_result(&err, &metadata).expect_err("Err result");
+            assert_eq!(
+                reason.to_string(),
+                "proxied call failed: PeopleLite::AlreadyRegistered",
+                "{fixture:?}"
+            );
 
-        assert!(check_dispatch_result(&[], &metadata).is_err());
-        assert!(check_dispatch_result(&[7], &metadata).is_err());
+            assert!(check_dispatch_result(&[], &metadata).is_err());
+            assert!(check_dispatch_result(&[7], &metadata).is_err());
+        }
     }
 
     #[test]
     fn unresolvable_errors_are_reported_as_such() {
-        let rendered = describe(&module_error(200, 1), &chain_types::metadata_arc());
-        assert!(
-            rendered.starts_with("Unknown pallet error"),
-            "unexpected rendering: {rendered}"
-        );
+        for fixture in People::ALL {
+            let metadata = fixture.metadata();
+            let rendered = describe(&module_error_at(&metadata, 200, 1), &metadata);
+            assert!(
+                rendered.starts_with("Unknown pallet error"),
+                "{fixture:?}: unexpected rendering: {rendered}"
+            );
+        }
     }
 }

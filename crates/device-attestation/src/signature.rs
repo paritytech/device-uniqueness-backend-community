@@ -229,20 +229,38 @@ mod tests {
     }
 
     #[test]
-    fn the_form_follows_the_vendored_metadata() {
-        // In the vendored polkadot metadata, `PeopleLite` does not expose `SigningContext`.
-        let metadata = chain_types::metadata_arc();
-        assert!(metadata.pallet_by_name(PEOPLE_PALLET).is_some());
-        let form = account_signature_form(&metadata, PEOPLE_PALLET);
-        if chain_types::NETWORK == "polkadot" {
-            assert_eq!(form, AccountSignatureForm::Plain);
-        } else {
-            assert!(matches!(form, AccountSignatureForm::InContext(_)));
+    fn the_form_follows_each_runtime() {
+        use chain_fixtures::{AssetHub, People};
+
+        let plain = [
+            (People::PeoplePolkadot2005003.metadata(), PEOPLE_PALLET),
+            (AssetHub::Statemint2005003.metadata(), DOTNS_PALLET),
+        ];
+        let in_context = [
+            (People::NextPeoplePaseo3006000.metadata(), PEOPLE_PALLET),
+            (People::PeoplePolkadot2007001.metadata(), PEOPLE_PALLET),
+            (People::ConsumersOnly.metadata(), PEOPLE_PALLET),
+            (AssetHub::NextAssetHubPaseo3006000.metadata(), DOTNS_PALLET),
+            (AssetHub::Statemint2007000.metadata(), DOTNS_PALLET),
+            (AssetHub::LimitsInStorage.metadata(), DOTNS_PALLET),
+        ];
+        for (metadata, pallet) in &plain {
+            assert!(metadata.pallet_by_name(pallet).is_some());
+            assert_eq!(
+                account_signature_form(metadata, pallet),
+                AccountSignatureForm::Plain
+            );
         }
-        assert_eq!(
-            account_signature_form(&metadata, "NoSuchPallet"),
-            AccountSignatureForm::Plain
-        );
+        for (metadata, pallet) in &in_context {
+            assert!(matches!(
+                account_signature_form(metadata, pallet),
+                AccountSignatureForm::InContext(_)
+            ));
+            assert_eq!(
+                account_signature_form(metadata, "NoSuchPallet"),
+                AccountSignatureForm::Plain
+            );
+        }
     }
 
     #[test]

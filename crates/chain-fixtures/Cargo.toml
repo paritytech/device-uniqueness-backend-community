@@ -1,0 +1,22 @@
+[package]
+name = "chain-fixtures"
+description = "Recorded People and Asset Hub metadata, one per runtime shape the services branch on, and an offline client over a mock RPC. Test-only."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+subxt.workspace = true
+subxt-rpcs = { workspace = true, features = ["mock-rpc-client"] }
+scale-info.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+hex = "0.4"
+
+[dev-dependencies]
+tokio.workspace = true
+
+[lints]
+workspace = true

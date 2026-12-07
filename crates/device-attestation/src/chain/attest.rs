@@ -182,20 +182,26 @@ impl fmt::Display for PayloadVersion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chain_fixtures::People;
 
     fn names(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| name.to_string()).collect()
     }
 
     #[test]
-    fn the_vendored_runtime_takes_the_username() {
-        let metadata = chain_types::metadata_arc();
-        let shape = AttestShape::try_from(&*metadata).expect("vendored attest has a known shape");
-        assert_eq!(
-            shape,
-            AttestShape::WithUsername,
-            "the vendored runtime still takes the username in `attest`"
-        );
+    fn the_shape_is_read_from_each_runtime() {
+        for fixture in People::ALL {
+            let expected = if fixture == People::ConsumersOnly {
+                AttestShape::WithoutUsername
+            } else {
+                AttestShape::WithUsername
+            };
+            assert_eq!(
+                AttestShape::try_from(&*fixture.metadata()).unwrap(),
+                expected,
+                "{fixture:?}"
+            );
+        }
     }
 
     #[test]

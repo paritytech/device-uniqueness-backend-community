@@ -52,6 +52,7 @@ create now. See "How the workspace grows" below.
 | telemetry (logs / metrics / tracing) | `telemetry` | `http-common` (`telemetry::init` installs the log subscriber, `metrics::spawn` the Prometheus exporter); every process calls both. Logs go to stdout only — labelling, shipping, storage, and retention belong to the host's monitoring project, not to a service |
 | JWT issuance + JWKS verification | `jwt-verify` | crate; the cross-service auth contract. Holds both the issuer and the verifier, but constructing the issuer needs the signing key, which only `device-attestation` is given — so the sole-issuer property is a deployment boundary, not a code one. device-attestation delegates its own signing and verification here; invite-tickets, turn, notifications, and username-indexer (for the proof-of-compute bypass) build verifiers only |
 | the shared JSON error envelope + axum scaffolding (`{error}` / `fields`, JWT extractor, rate limiter, health, middleware stack, env helpers) | `http-common` | crate; consumed by invite-tickets, turn, notifications |
+| recorded runtime metadata, one per runtime shape the services branch on, and an offline client over a mock RPC | `chain-fixtures` | test-only crate; a dev-dependency of every crate whose tests depend on a runtime's shape, never linked into a binary |
 
 ### Deployable services (plain domain word)
 

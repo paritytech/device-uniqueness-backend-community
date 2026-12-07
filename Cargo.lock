@@ -821,6 +821,7 @@ name = "chain-client"
 version = "0.10.0"
 dependencies = [
  "anyhow",
+ "chain-fixtures",
  "chain-types",
  "hex",
  "jsonrpsee-core 0.24.11",
@@ -836,9 +837,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "chain-fixtures"
+version = "0.10.0"
+dependencies = [
+ "hex",
+ "scale-info",
+ "serde",
+ "serde_json",
+ "subxt",
+ "subxt-rpcs",
+ "tokio",
+]
+
+[[package]]
 name = "chain-types"
 version = "0.10.0"
 dependencies = [
+ "chain-fixtures",
  "scale-info",
  "subxt",
  "thiserror 2.0.18",
@@ -1347,6 +1362,7 @@ dependencies = [
  "axum",
  "base64",
  "chain-client",
+ "chain-fixtures",
  "chain-types",
  "ciborium",
  "ed25519-dalek",
@@ -2513,6 +2529,7 @@ dependencies = [
  "axum",
  "base64",
  "chain-client",
+ "chain-fixtures",
  "chain-types",
  "ed25519-dalek",
  "hex",
@@ -5787,6 +5804,7 @@ dependencies = [
  "base64",
  "blake2",
  "chain-client",
+ "chain-fixtures",
  "chain-types",
  "ed25519-dalek",
  "hex",
@@ -5936,6 +5954,7 @@ dependencies = [
  "base64",
  "blake2",
  "bs58",
+ "chain-fixtures",
  "chain-types",
  "ed25519-dalek",
  "futures",

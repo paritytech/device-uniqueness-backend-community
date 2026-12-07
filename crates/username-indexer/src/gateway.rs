@@ -151,10 +151,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_vendored_asset_hub_runtime_meets_the_contract() {
-        CONTRACT
-            .check(&chain_types::asset_hub::metadata_arc())
-            .unwrap();
+    fn every_asset_hub_runtime_meets_the_contract() {
+        for fixture in chain_fixtures::AssetHub::ALL {
+            CONTRACT
+                .check(&fixture.metadata())
+                .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+        }
     }
 
     fn entry(label: &str, chat: Option<u8>) -> NameEntry {
@@ -266,10 +268,16 @@ mod tests {
     }
 
     #[test]
-    fn accounts_from_events_reads_the_vendored_gateway_events() {
+    fn accounts_from_events_reads_each_runtimes_gateway_events() {
+        for fixture in chain_fixtures::AssetHub::ALL {
+            accounts_from_events_reads_the_gateway_events_of(fixture);
+        }
+    }
+
+    fn accounts_from_events_reads_the_gateway_events_of(fixture: chain_fixtures::AssetHub) {
         use subxt::dynamic::Value;
 
-        let metadata = chain_types::asset_hub::metadata_arc();
+        let metadata = fixture.metadata();
         let bytes = recorded_events(
             &metadata,
             vec![
@@ -325,9 +333,9 @@ mod tests {
         let events = at.events().from_bytes(bytes);
 
         assert_eq!(
-            accounts_from_events(&events).expect("decodable"),
+            accounts_from_events(&events).unwrap_or_else(|error| panic!("{fixture:?}: {error}")),
             vec![[1; 32], [2; 32]],
-            "the reserved candidate then the registered account; other pallets skipped"
+            "{fixture:?}: the reserved candidate then the registered account; other pallets skipped"
         );
     }
 

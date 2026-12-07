@@ -642,6 +642,7 @@ fn label_key(lite_label: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chain_fixtures::AssetHub;
 
     /// `System::BlockWeights.per_class.normal.max_extrinsic` on next-asset-hub-paseo
     /// 3004000 and 3006000.
@@ -703,86 +704,55 @@ mod tests {
     }
 
     #[test]
-    fn the_vendored_runtime_keeps_the_limits_in_constants() {
-        let metadata = chain_types::asset_hub::metadata_arc();
-        assert_eq!(
-            LimitsSource::of(&metadata).unwrap(),
-            LimitsSource::Constants
-        );
-
-        let pallet = metadata.pallet_by_name(PALLET).unwrap();
-        let constant = pallet.constant_by_name(MAX_CONTRACT_CALL_WEIGHT).unwrap();
-        let weight =
-            RawWeight::decode_as_type(&mut constant.value(), constant.ty(), metadata.types())
-                .expect("MaxContractCallWeight decodes as a Weight");
-        assert_eq!(Weight::from(weight), (100_000_000_000, 2 * 1024 * 1024));
-    }
-
-    /// `GatewayLimits` as a runtime with the limits in storage declares it, with
-    /// `Weight`'s compact fields, built by hand because no fixture runs that
-    /// runtime yet.
-    mod limits_253 {
-        use scale_info::build::Fields;
-        use scale_info::{meta_type, Path, PortableRegistry, Registry, Type, TypeInfo};
-        use subxt::ext::codec::Compact;
-
-        pub struct Weight;
-        impl TypeInfo for Weight {
-            type Identity = Self;
-            fn type_info() -> Type {
-                Type::builder()
-                    .path(Path::new("Weight", "sp_weights::weight_v2"))
-                    .composite(
-                        Fields::named()
-                            .field(|f| f.ty::<Compact<u64>>().name("ref_time"))
-                            .field(|f| f.ty::<Compact<u64>>().name("proof_size")),
-                    )
-            }
-        }
-
-        pub struct GatewayLimits;
-        impl TypeInfo for GatewayLimits {
-            type Identity = Self;
-            fn type_info() -> Type {
-                Type::builder()
-                    .path(Path::new(
-                        "GatewayLimits",
-                        "indiv_pallet_dotns_gateway::types",
-                    ))
-                    .composite(
-                        Fields::named()
-                            .field(|f| f.ty::<Weight>().name("contract_call_weight"))
-                            .field(|f| f.ty::<u64>().name("signature_validity_seconds"))
-                            .field(|f| f.ty::<u64>().name("future_skew_seconds")),
-                    )
-            }
-        }
-
-        pub fn registry() -> (u32, PortableRegistry) {
-            let mut registry = Registry::new();
-            let id = registry.register_type(&meta_type::<GatewayLimits>()).id;
-            (id, registry.into())
+    fn the_limits_source_follows_each_runtime() {
+        for fixture in AssetHub::ALL {
+            let expected = if fixture == AssetHub::LimitsInStorage {
+                LimitsSource::Storage
+            } else {
+                LimitsSource::Constants
+            };
+            assert_eq!(
+                LimitsSource::of(&fixture.metadata()).unwrap(),
+                expected,
+                "{fixture:?}"
+            );
         }
     }
 
     #[test]
-    fn the_limits_storage_value_decodes_by_field_name() {
-        use subxt::ext::codec::{Compact, Encode as _};
+    fn the_contract_call_weight_constant_decodes_as_a_weight() {
+        for fixture in [
+            AssetHub::NextAssetHubPaseo3006000,
+            AssetHub::Statemint2007000,
+            AssetHub::Statemint2005003,
+        ] {
+            let metadata = fixture.metadata();
+            let constant = metadata
+                .pallet_by_name(PALLET)
+                .and_then(|pallet| pallet.constant_by_name(MAX_CONTRACT_CALL_WEIGHT))
+                .unwrap();
+            let weight =
+                RawWeight::decode_as_type(&mut constant.value(), constant.ty(), metadata.types())
+                    .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+            if fixture == AssetHub::NextAssetHubPaseo3006000 {
+                assert_eq!(Weight::from(weight), (100_000_000_000, 2 * 1024 * 1024));
+            }
+        }
+    }
 
-        let (id, types) = limits_253::registry();
-        // `DotnsMaxLimits` in next-asset-hub-paseo.
-        let bytes = (
-            Compact(128_000_000_000u64),
-            Compact(4_194_304u64),
-            86_400u64,
-            300u64,
-        )
-            .encode();
+    #[test]
+    fn the_max_limits_constant_decodes_by_field_name() {
+        let metadata = AssetHub::LimitsInStorage.metadata();
+        let constant = metadata
+            .pallet_by_name(PALLET)
+            .and_then(|pallet| pallet.constant_by_name(MAX_LIMITS))
+            .unwrap();
         let limits =
-            RawLimits::decode_as_type(&mut &bytes[..], id, &types).expect("GatewayLimits decodes");
+            RawLimits::decode_as_type(&mut constant.value(), constant.ty(), metadata.types())
+                .expect("MaxLimits decodes by field name");
         assert_eq!(
             Weight::from(limits.contract_call_weight),
-            (128_000_000_000, 4_194_304)
+            (128_000_000_000, 4 * 1024 * 1024)
         );
         assert_eq!(limits.signature_validity_seconds, 86_400);
         assert_eq!(limits.future_skew_seconds, 300);

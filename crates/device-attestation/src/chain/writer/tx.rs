@@ -235,6 +235,7 @@ mod tests {
     use super::*;
     use crate::chain::attest::AttestShape;
     use crate::chain::writer::fixtures::*;
+    use chain_fixtures::{AssetHub, People};
 
     #[test]
     fn a_single_row_set_submits_a_bare_attest() {
@@ -311,15 +312,8 @@ mod tests {
         let (r, candidate, _) = signed_reservation();
         let payload = build_reserve_name_tx(&r, &candidate, None);
 
-        let metadata = chain_types::asset_hub::metadata_arc();
-        let metadata_pallet = metadata.pallet_by_name("DotnsGateway").unwrap();
-        let metadata_call = metadata_pallet
-            .call_variant_by_name("reserve_name")
-            .unwrap();
-
         assert_eq!(payload.pallet_name(), "DotnsGateway");
         assert_eq!(payload.call_name(), "reserve_name");
-        assert_eq!(payload.call_data().len(), metadata_call.fields.len());
         assert_eq!(payload.call_data(), &reserve_name_args(&r, &candidate));
     }
 
@@ -426,24 +420,112 @@ mod tests {
         );
     }
 
+    /// `payload` encoded as call data against `metadata`, as subxt encodes it
+    /// when it signs.
+    fn encoded(
+        payload: &impl subxt::tx::Payload,
+        metadata: &subxt::Metadata,
+    ) -> Result<Vec<u8>, String> {
+        subxt::ext::frame_decode::extrinsics::encode_call_data(
+            payload.pallet_name(),
+            payload.call_name(),
+            payload.call_data(),
+            metadata,
+            metadata.types(),
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    /// The bare, proxied, batched and proxied-batch forms of a registration
+    /// for `rows`.
+    fn registration_forms(rows: &[(&Reservation, [u8; 32])]) -> Vec<DynamicPayload<Vec<Value>>> {
+        let (first, candidate) = rows[0];
+        vec![
+            build_registration_tx(first, &candidate, None),
+            build_registration_tx(first, &candidate, Some(&[9; 32])),
+            build_registration_batch_tx(rows, None),
+            build_registration_batch_tx(rows, Some(&[9; 32])),
+        ]
+    }
+
     #[test]
-    fn a_version_one_row_matches_the_vendored_call() {
-        let metadata = chain_types::metadata_arc();
-        let call = metadata
-            .pallet_by_name("PeopleLite")
-            .expect("vendored runtime has PeopleLite")
-            .call_variant_by_name("attest")
-            .expect("vendored PeopleLite has attest");
-        assert_eq!(
-            attest_args(&reservation(), &[7; 32]).len(),
-            call.fields.len(),
-            "attest_args must build every argument the vendored call declares"
-        );
-        assert_eq!(
-            AttestShape::try_from(&*metadata).expect("vendored attest has a known shape"),
-            AttestShape::WithUsername,
-            "the vendored runtime takes format 1, which the fixture row carries"
-        );
+    fn every_registration_form_encodes_against_each_people_runtime_in_its_format() {
+        for fixture in People::ALL {
+            let metadata = fixture.metadata();
+            let format = AttestShape::try_from(&*metadata)
+                .expect("every fixture has a known attest shape")
+                .payload_version();
+            let (mut first, mut second) = (reservation(), other_reservation());
+            first.payload_version = format.into();
+            second.payload_version = format.into();
+            for payload in registration_forms(&[(&first, [7; 32]), (&second, [8; 32])]) {
+                encoded(&payload, &metadata).unwrap_or_else(|error| {
+                    panic!(
+                        "{fixture:?}, {}.{}: {error}",
+                        payload.pallet_name(),
+                        payload.call_name()
+                    )
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn a_format_two_row_does_not_encode_where_attest_takes_the_device_name() {
+        let mut row = reservation();
+        row.payload_version = 2;
+        let payload = build_registration_tx(&row, &[7; 32], None);
+        assert!(encoded(&payload, &People::NextPeoplePaseo3006000.metadata()).is_err());
+    }
+
+    /// Encoding matches struct fields by name and drops the ones the runtime
+    /// does not declare, so a format-1 row encodes against a runtime that
+    /// keeps consumers only, as a format-2 call without the device name. The
+    /// consumer signature covers the device name, so the runtime would reject
+    /// it: the writer has to pick the format from the runtime's `attest` shape
+    /// (`AttestShape`), since encoding will not catch the mismatch.
+    #[test]
+    fn a_format_one_row_loses_the_device_name_where_attest_does_not_take_it() {
+        let metadata = People::ConsumersOnly.metadata();
+        let mut row = reservation();
+        let format_one = encoded(&build_registration_tx(&row, &[7; 32], None), &metadata)
+            .expect("extra fields are dropped, not refused");
+        row.payload_version = 2;
+        let format_two = encoded(&build_registration_tx(&row, &[7; 32], None), &metadata)
+            .expect("the runtime's own format");
+        assert_eq!(format_one, format_two);
+    }
+
+    #[test]
+    fn every_reservation_form_encodes_against_each_asset_hub_runtime() {
+        let (first, candidate, _) = signed_reservation();
+        let mut second = first.clone();
+        second.full_username = "second.07".to_string();
+        let rows = [(&first, candidate), (&second, candidate)];
+        let forms = [
+            build_reserve_name_tx(&first, &candidate, None),
+            build_reserve_name_tx(&first, &candidate, Some(&[9; 32])),
+            build_reserve_name_batch_tx(&rows, None),
+            build_reserve_name_batch_tx(&rows, Some(&[9; 32])),
+            build_contract_batch_tx(&[ContractCall {
+                dest: H160::repeat_byte(7),
+                weight_limit: (10, 20),
+                storage_deposit_limit: 30,
+                data: &[1, 2, 3],
+            }]),
+        ];
+        for fixture in AssetHub::ALL {
+            let metadata = fixture.metadata();
+            for payload in &forms {
+                encoded(payload, &metadata).unwrap_or_else(|error| {
+                    panic!(
+                        "{fixture:?}, {}.{}: {error}",
+                        payload.pallet_name(),
+                        payload.call_name()
+                    )
+                });
+            }
+        }
     }
 
     #[test]

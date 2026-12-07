@@ -16,6 +16,7 @@ publish = false
 [workspace.dependencies]
 chain-types = { path = "crates/chain-types" }
 chain-client = { path = "crates/chain-client" }
+chain-fixtures = { path = "crates/chain-fixtures" }
 jwt-verify = { path = "crates/jwt-verify" }
 http-common = { path = "crates/http-common" }
 

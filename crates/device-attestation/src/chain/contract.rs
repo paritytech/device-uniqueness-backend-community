@@ -279,6 +279,8 @@ pub const WRITER_ASSET_HUB_SETTLE: Contract = Contract {
 
 #[cfg(test)]
 mod tests {
+    use chain_fixtures::{AssetHub, People};
+
     use super::*;
 
     const PEOPLE_CONTRACTS: [Contract; 4] =
@@ -287,18 +289,18 @@ mod tests {
         [API_ASSET_HUB, WRITER_ASSET_HUB, WRITER_ASSET_HUB_SETTLE];
 
     #[test]
-    fn the_vendored_people_runtime_meets_every_people_contract() {
-        for contract in PEOPLE_CONTRACTS {
-            contract.check(&chain_types::metadata_arc()).unwrap();
+    fn every_people_runtime_meets_every_people_contract() {
+        for fixture in People::ALL {
+            chain_types::contract::check_all(&fixture.metadata(), &PEOPLE_CONTRACTS)
+                .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
         }
     }
 
     #[test]
-    fn the_vendored_asset_hub_runtime_meets_every_asset_hub_contract() {
-        for contract in ASSET_HUB_CONTRACTS {
-            contract
-                .check(&chain_types::asset_hub::metadata_arc())
-                .unwrap();
+    fn every_asset_hub_runtime_meets_every_asset_hub_contract() {
+        for fixture in AssetHub::ALL {
+            chain_types::contract::check_all(&fixture.metadata(), &ASSET_HUB_CONTRACTS)
+                .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
         }
     }
 }

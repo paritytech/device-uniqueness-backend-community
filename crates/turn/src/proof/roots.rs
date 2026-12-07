@@ -333,7 +333,11 @@ mod contract_tests {
     use super::CONTRACT;
 
     #[test]
-    fn the_vendored_people_runtime_meets_the_contract() {
-        CONTRACT.check(&chain_types::metadata_arc()).unwrap();
+    fn every_people_runtime_meets_the_contract() {
+        for fixture in chain_fixtures::People::ALL {
+            CONTRACT
+                .check(&fixture.metadata())
+                .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+        }
     }
 }

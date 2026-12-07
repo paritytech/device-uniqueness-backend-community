@@ -55,6 +55,7 @@ name = "poc_solve"
 path = "examples/poc_solve.rs"
 
 [dev-dependencies]
+chain-fixtures.workspace = true
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"
 ed25519-dalek = "2"

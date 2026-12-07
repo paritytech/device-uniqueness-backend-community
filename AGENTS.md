@@ -30,7 +30,7 @@ If a change makes a doc wrong, fix the doc (or flag the drift) in the same chang
 
 ## Workspace
 
-Twelve crates today (plans may add more independently-deployable service crates):
+Thirteen crates today (plans may add more independently-deployable service crates):
 
 - `dub` — **the single deployable binary**. Every service and worker is a *role* of this one
   process (`dub --role device-attestation-api`; `dub --list-roles` prints them — eight on a `testnet`
@@ -73,6 +73,13 @@ Twelve crates today (plans may add more independently-deployable service crates)
 - `notifications` — thin `/api/v1/notify` relay (verify-only Ed25519 JWT, stateless, DB-free, per-subject rate limited; role `notify-relay`) with optional iOS APNs + Android FCM providers.
 - `apidoc-gen` — dev-only tool (not deployed) that renders the committed API reference from the service crates' `#[utoipa::path]` annotations. Run via `just openapi`.
 - `routegen` — dev-only tool (not deployed) that renders the committed edge config from `dub`'s route table. Run via `just routes`.
+- `chain-fixtures` — test-only (a dev-dependency, never in a binary): recorded People and Asset Hub
+  metadata, one per runtime shape the services branch on (`People::ALL`, `AssetHub::ALL`), and
+  `mock::client`, an `OnlineClient` over a mock RPC that runs offline. A test that depends on a
+  runtime's shape names the fixture with that shape, or loops over `ALL`; it does not read
+  `chain_types::metadata_arc()`. Two shapes no chain runs yet are derived in code from a recorded
+  blob (`People::ConsumersOnly`, `AssetHub::LimitsInStorage`). The crate docs hold the command that
+  records a blob; add one only when a test needs a shape the others lack.
 
 Each service's boundary, persistence, endpoints, and data-flow invariants are in `docs/architecture.md`.
 

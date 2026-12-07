@@ -580,7 +580,12 @@ fn is_option(types: &PortableRegistry, id: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{metadata_arc, Noop, PeopleConfig, PeopleTransactionExtensions};
+    use crate::{Noop, PeopleConfig, PeopleTransactionExtensions};
+
+    /// The People runtime these tests check against.
+    fn runtime() -> subxt::metadata::ArcMetadata {
+        chain_fixtures::People::NextPeoplePaseo3006000.metadata()
+    }
 
     const BATCH: Item = Item::call("Utility", "force_batch", &["calls"]);
     const ACCOUNT: Item = Item::storage("System", "Account", 1);
@@ -609,7 +614,7 @@ mod tests {
 
     #[test]
     fn the_generated_api_matches_the_vendored_metadata() {
-        for result in generated_items(&metadata_arc()) {
+        for result in generated_items(&crate::metadata_arc()) {
             result.unwrap();
         }
     }
@@ -665,7 +670,7 @@ mod tests {
             Requirement::One(ITEM_COMPLETED),
             Requirement::One(NONCE),
         ]);
-        CONTRACT.check(&metadata_arc()).unwrap();
+        CONTRACT.check(&runtime()).unwrap();
     }
 
     #[test]
@@ -680,7 +685,7 @@ mod tests {
             Requirement::One(Item::runtime_api("NoSuchApi", "anything")),
             Requirement::One(BATCH),
         ]);
-        let error = CONTRACT.check(&metadata_arc()).unwrap_err();
+        let error = CONTRACT.check(&runtime()).unwrap_err();
         assert_eq!(
             error.failures,
             [
@@ -710,7 +715,7 @@ mod tests {
                 items: &[VERSION, ACCOUNT],
             },
         ])]);
-        CONTRACT.check(&metadata_arc()).unwrap();
+        CONTRACT.check(&runtime()).unwrap();
     }
 
     #[test]
@@ -725,7 +730,7 @@ mod tests {
                 items: &[Item::storage("System", "Gone", 0)],
             },
         ])]);
-        let error = CONTRACT.check(&metadata_arc()).unwrap_err();
+        let error = CONTRACT.check(&runtime()).unwrap_err();
         assert_eq!(
             error.failures,
             [
@@ -747,7 +752,7 @@ mod tests {
                 check: |_| Err("because".to_owned()),
             },
         ]);
-        let error = CONTRACT.check(&metadata_arc()).unwrap_err();
+        let error = CONTRACT.check(&runtime()).unwrap_err();
         assert_eq!(error.failures, ["never fine: because"]);
     }
 
@@ -758,12 +763,12 @@ mod tests {
             Requirement::One(Item::constant("System", "Gone")),
         ]);
         const B: Contract = people(&[Requirement::One(Item::constant("System", "Gone"))]);
-        let error = check_all(&metadata_arc(), &[A, B]).unwrap_err();
+        let error = check_all(&runtime(), &[A, B]).unwrap_err();
         assert_eq!(
             error.failures,
             ["System::Gone (constant): no such constant"]
         );
-        check_all(&metadata_arc(), &[]).unwrap();
+        check_all(&runtime(), &[]).unwrap();
     }
 
     #[test]
@@ -791,13 +796,19 @@ mod tests {
     }
 
     #[test]
-    fn the_people_tuple_covers_the_vendored_runtime() {
-        crate::check_people_extensions(&metadata_arc()).unwrap();
+    fn the_people_tuple_covers_every_people_runtime() {
+        for fixture in chain_fixtures::People::ALL {
+            crate::check_people_extensions(&fixture.metadata())
+                .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+        }
     }
 
     #[test]
-    fn the_asset_hub_tuple_covers_the_vendored_runtime() {
-        crate::check_asset_hub_extensions(&crate::asset_hub::metadata_arc()).unwrap();
+    fn the_asset_hub_tuple_covers_every_asset_hub_runtime() {
+        for fixture in chain_fixtures::AssetHub::ALL {
+            crate::check_asset_hub_extensions(&fixture.metadata())
+                .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+        }
     }
 
     #[test]
@@ -807,7 +818,7 @@ mod tests {
         // reported.
         type OnlySignature =
             (subxt::config::transaction_extensions::VerifySignature<PeopleConfig>,);
-        let error = check_extensions::<OnlySignature>("People", &metadata_arc()).unwrap_err();
+        let error = check_extensions::<OnlySignature>("People", &runtime()).unwrap_err();
         for required in [
             "CheckNonce",
             "CheckMortality",

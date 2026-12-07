@@ -264,11 +264,20 @@ mod tests {
 
     #[test]
     fn the_spec_name_is_read_from_the_metadata() {
-        let name = live_spec_name(&chain_types::metadata_arc()).expect("System::Version");
-        assert!(
-            ["next-people-paseo", "people-polkadot"].contains(&name.as_str()),
-            "{name}"
-        );
+        for fixture in chain_fixtures::People::ALL {
+            assert_eq!(
+                live_spec_name(&fixture.metadata()).as_deref(),
+                Some(fixture.spec_name()),
+                "{fixture:?}"
+            );
+        }
+        for fixture in chain_fixtures::AssetHub::ALL {
+            assert_eq!(
+                live_spec_name(&fixture.metadata()).as_deref(),
+                Some(fixture.spec_name()),
+                "{fixture:?}"
+            );
+        }
     }
 
     #[tokio::test]

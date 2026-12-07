@@ -1,0 +1,203 @@
+// Copyright (C) 2026 Parity Technologies (UK) Ltd.
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! An `OnlineClient` that runs offline, over a mock RPC serving a chain of one
+//! finalized block at a fixture's runtime.
+//!
+//! [`client`] answers what subxt itself asks for (block hashes, the finalized
+//! head, its header, the runtime version and the metadata) and takes a closure
+//! to add or replace handlers for whatever the test reads. A handler added
+//! there replaces the default of the same name.
+
+use std::sync::Arc;
+
+use serde_json::{json, value::RawValue, Value};
+use subxt::ext::codec::Encode as _;
+use subxt::utils::H256;
+use subxt::{Metadata, OnlineClient};
+pub use subxt_rpcs::client::mock_rpc_client::{Json, MockRpcClientBuilder};
+pub use subxt_rpcs::client::{MockRpcClient, RpcClient};
+
+use crate::RuntimeVersion;
+
+/// The one block the mock chain has, finalized.
+pub const BLOCK_NUMBER: u64 = 1;
+
+/// The genesis block's hash.
+pub const GENESIS_HASH: H256 = H256([0; 32]);
+
+/// [`BLOCK_NUMBER`]'s hash.
+pub const BLOCK_HASH: H256 = H256([1; 32]);
+
+/// A client over a mock chain at the runtime `metadata_bytes` describes, and
+/// the RPC client it was built on.
+///
+/// `metadata_bytes` is a fixture's [`crate::People::bytes`] or
+/// [`crate::AssetHub::bytes`]. `extend` adds handlers to the defaults, or
+/// replaces them.
+///
+/// # Panics
+///
+/// When the bytes are not metadata, or subxt cannot build a client over the
+/// mock: both are a broken test.
+pub async fn client<T>(
+    metadata_bytes: Vec<u8>,
+    extend: impl FnOnce(MockRpcClientBuilder) -> MockRpcClientBuilder,
+) -> (OnlineClient<T>, RpcClient)
+where
+    T: subxt::Config + Default,
+{
+    let metadata = Metadata::decode_from(&metadata_bytes[..]).expect("fixture metadata decodes");
+    let version = RuntimeVersion::of(&metadata);
+    let mock = extend(defaults(&version, &metadata_bytes)).build();
+    let rpc = RpcClient::new(mock);
+    let backend = subxt::backend::LegacyBackend::builder().build(rpc.clone());
+    let config = T::default();
+    subxt::Config::set_metadata_for_spec_version(&config, version.spec_version, Arc::new(metadata));
+    let client = OnlineClient::from_backend_with_config(config, Arc::new(backend))
+        .await
+        .expect("a client over the mock chain");
+    (client, rpc)
+}
+
+/// The handlers [`client`] starts from.
+fn defaults(version: &RuntimeVersion, metadata_bytes: &[u8]) -> MockRpcClientBuilder {
+    let core_version = hex_of(&core_version(version));
+    let runtime_version = json!({
+        "specName": version.spec_name,
+        "implName": version.spec_name,
+        "authoringVersion": 1,
+        "specVersion": version.spec_version,
+        "implVersion": 0,
+        "apis": [],
+        "transactionVersion": version.transaction_version,
+        "stateVersion": 1,
+    });
+    let metadata_hex = hex_of(metadata_bytes);
+    let metadata_at_version = hex_of(&Some(metadata_bytes.to_vec()).encode());
+    let metadata_versions = hex_of(&vec![14_u32, 15, 16].encode());
+
+    MockRpcClient::builder()
+        .method_handler("chain_getBlockHash", |params| {
+            let number = param::<Option<u64>>(&params, 0).flatten();
+            let hash = match number {
+                Some(0) => Some(GENESIS_HASH),
+                None | Some(BLOCK_NUMBER) => Some(BLOCK_HASH),
+                Some(_) => None,
+            };
+            async move { Json(hash.map(|hash| format!("{hash:?}"))) }
+        })
+        .method_handler("chain_getFinalizedHead", |_| async {
+            Json(format!("{BLOCK_HASH:?}"))
+        })
+        .method_handler("chain_getHeader", |_| async { Json(header()) })
+        .method_handler("state_getRuntimeVersion", move |_| {
+            let version = runtime_version.clone();
+            async move { Json(version) }
+        })
+        .method_handler("state_getMetadata", move |_| {
+            let metadata = metadata_hex.clone();
+            async move { Json(metadata) }
+        })
+        .method_handler("state_call", move |params| {
+            let answer = match param::<String>(&params, 0).as_deref() {
+                Some("Core_version") => Some(core_version.clone()),
+                Some("Metadata_metadata_at_version") => Some(metadata_at_version.clone()),
+                Some("Metadata_metadata_versions") => Some(metadata_versions.clone()),
+                _ => None,
+            };
+            async move {
+                answer.map(Json).ok_or_else(|| {
+                    subxt_rpcs::Error::User(subxt_rpcs::UserError::method_not_found())
+                })
+            }
+        })
+}
+
+/// `Core_version`'s answer for `version`, SCALE-encoded.
+#[must_use]
+pub fn core_version(version: &RuntimeVersion) -> Vec<u8> {
+    (
+        version.spec_name.clone(),
+        version.spec_name.clone(),
+        1_u32,
+        version.spec_version,
+        0_u32,
+        Vec::<([u8; 8], u32)>::new(),
+        version.transaction_version,
+        1_u8,
+    )
+        .encode()
+}
+
+/// [`BLOCK_NUMBER`]'s header, as `chain_getHeader` returns it.
+#[must_use]
+pub fn header() -> Value {
+    json!({
+        "parentHash": format!("{GENESIS_HASH:?}"),
+        "number": format!("0x{BLOCK_NUMBER:x}"),
+        "stateRoot": format!("{:?}", H256::zero()),
+        "extrinsicsRoot": format!("{:?}", H256::zero()),
+        "digest": { "logs": [] },
+    })
+}
+
+/// `bytes` as the `0x`-prefixed hex the RPC speaks.
+#[must_use]
+pub fn hex_of(bytes: &[u8]) -> String {
+    format!("0x{}", hex::encode(bytes))
+}
+
+/// The `index`th positional parameter of a request, if it parses as `T`.
+#[must_use]
+pub fn param<T: serde::de::DeserializeOwned>(
+    params: &Option<Box<RawValue>>,
+    index: usize,
+) -> Option<T> {
+    let all: Vec<Value> = serde_json::from_str(params.as_ref()?.get()).ok()?;
+    serde_json::from_value(all.get(index)?.clone()).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{AssetHub, People};
+
+    #[tokio::test]
+    async fn a_client_reaches_the_finalized_block_at_the_fixtures_runtime() {
+        for fixture in People::ALL {
+            let (client, _rpc) =
+                client::<subxt::PolkadotConfig>(fixture.bytes(), |builder| builder).await;
+            let at = client.at_current_block().await.expect("the mock's block");
+            assert_eq!(at.block_number(), BLOCK_NUMBER);
+            assert_eq!(at.spec_version(), fixture.spec_version(), "{fixture:?}");
+            assert!(at.metadata_ref().pallet_by_name("PeopleLite").is_some());
+        }
+        for fixture in AssetHub::ALL {
+            let (client, _rpc) =
+                client::<subxt::PolkadotConfig>(fixture.bytes(), |builder| builder).await;
+            let at = client.at_current_block().await.expect("the mock's block");
+            assert_eq!(at.spec_version(), fixture.spec_version(), "{fixture:?}");
+            assert!(at.metadata_ref().pallet_by_name("DotnsGateway").is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_test_handler_replaces_the_default() {
+        let (_client, rpc) =
+            client::<subxt::PolkadotConfig>(People::NextPeoplePaseo3006000.bytes(), |builder| {
+                builder.method_handler("chain_getFinalizedHead", |_| async {
+                    Json(format!("{:?}", H256([9; 32])))
+                })
+            })
+            .await;
+        let head: H256 = rpc
+            .request(
+                "chain_getFinalizedHead",
+                subxt_rpcs::client::RpcParams::new(),
+            )
+            .await
+            .expect("the test's handler answers");
+        assert_eq!(head, H256([9; 32]));
+    }
+}
