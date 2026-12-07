@@ -28,9 +28,8 @@ async fn test_pool() -> sqlx::PgPool {
 }
 
 async fn dead_chain_client() -> PeopleChain {
-    let (client, rpc) = chain_fixtures::mock::client::<chain_types::PeopleConfig>(
+    let (client, rpc) = chain_fixtures::mock::unreachable::<chain_types::PeopleConfig>(
         chain_fixtures::People::NextPeoplePaseo3006000.bytes(),
-        |rpc| rpc,
     )
     .await;
     PeopleChain::from_parts(client, rpc)
@@ -38,9 +37,8 @@ async fn dead_chain_client() -> PeopleChain {
 
 /// An Asset Hub client that answers nothing: the auth routes never read it.
 async fn dead_asset_hub_client() -> AssetHub {
-    let (client, rpc) = chain_fixtures::mock::client::<chain_types::AssetHubConfig>(
+    let (client, rpc) = chain_fixtures::mock::unreachable::<chain_types::AssetHubConfig>(
         chain_fixtures::AssetHub::NextAssetHubPaseo3006000.bytes(),
-        |rpc| rpc,
     )
     .await;
     AssetHub::from_parts(client, rpc)

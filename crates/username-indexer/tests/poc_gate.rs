@@ -24,9 +24,8 @@ const JWT_SEED: [u8; 32] = [7u8; 32];
 const SUBJECT: &str = "0x1111111111111111111111111111111111111111111111111111111111111111";
 
 async fn dead_chain_client() -> AssetHubChain {
-    let (client, rpc) = chain_fixtures::mock::client::<chain_types::AssetHubConfig>(
+    let (client, rpc) = chain_fixtures::mock::unreachable::<chain_types::AssetHubConfig>(
         chain_fixtures::AssetHub::NextAssetHubPaseo3006000.bytes(),
-        |rpc| rpc,
     )
     .await;
     AssetHubChain::from_parts(client, rpc, 42)

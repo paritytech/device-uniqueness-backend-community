@@ -12,9 +12,8 @@ const FOREIGN_GENESIS: [u8; 32] = [0xffu8; 32];
 const TEST_ACCOUNT: [u8; 32] = [0xa7u8; 32];
 
 async fn dead_chain_client() -> AssetHubChain {
-    let (client, rpc) = chain_fixtures::mock::client::<chain_types::AssetHubConfig>(
+    let (client, rpc) = chain_fixtures::mock::unreachable::<chain_types::AssetHubConfig>(
         chain_fixtures::AssetHub::NextAssetHubPaseo3006000.bytes(),
-        |rpc| rpc,
     )
     .await;
     AssetHubChain::from_parts(client, rpc, 42)

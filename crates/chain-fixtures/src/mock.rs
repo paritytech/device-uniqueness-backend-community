@@ -60,6 +60,35 @@ where
     (client, rpc)
 }
 
+/// A client at the runtime `metadata_bytes` describes, over an RPC that
+/// answers only the genesis hash subxt asks for when it builds the client:
+/// every chain read fails. For tests of what a service does while its chain
+/// is unreachable.
+///
+/// # Panics
+///
+/// As [`client`].
+pub async fn unreachable<T>(metadata_bytes: Vec<u8>) -> (OnlineClient<T>, RpcClient)
+where
+    T: subxt::Config + Default,
+{
+    let metadata = Metadata::decode_from(&metadata_bytes[..]).expect("fixture metadata decodes");
+    let version = RuntimeVersion::of(&metadata);
+    let mock = MockRpcClient::builder()
+        .method_handler("chain_getBlockHash", |_| async {
+            Json(format!("{GENESIS_HASH:?}"))
+        })
+        .build();
+    let rpc = RpcClient::new(mock);
+    let backend = subxt::backend::LegacyBackend::builder().build(rpc.clone());
+    let config = T::default();
+    subxt::Config::set_metadata_for_spec_version(&config, version.spec_version, Arc::new(metadata));
+    let client = OnlineClient::from_backend_with_config(config, Arc::new(backend))
+        .await
+        .expect("a client over the mock chain");
+    (client, rpc)
+}
+
 /// The handlers [`client`] starts from.
 fn defaults(version: &RuntimeVersion, metadata_bytes: &[u8]) -> MockRpcClientBuilder {
     let core_version = hex_of(&core_version(version));
@@ -180,6 +209,13 @@ mod tests {
             assert_eq!(at.spec_version(), fixture.spec_version(), "{fixture:?}");
             assert!(at.metadata_ref().pallet_by_name("DotnsGateway").is_some());
         }
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_chain_answers_no_read() {
+        let (client, _rpc) =
+            unreachable::<subxt::PolkadotConfig>(People::NextPeoplePaseo3006000.bytes()).await;
+        assert!(client.at_current_block().await.is_err());
     }
 
     #[tokio::test]
