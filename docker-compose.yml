@@ -300,6 +300,8 @@ services:
       # The indexer's source: DotnsGateway::AccountNames holds every device
       # name. Same network as the other services' PEOPLE_RPC_URL.
       ASSET_HUB_RPC_URL: ${ASSET_HUB_RPC_URL:-}
+      # People's SS58 prefix, which accounts render with; Asset Hub's differs.
+      PEOPLE_SS58_PREFIX: ${PEOPLE_SS58_PREFIX:-}
       STORAGE_PAGE_SIZE: ${STORAGE_PAGE_SIZE:-1000}
       SYNC_INTERVAL_SECS: ${SYNC_INTERVAL_SECS:-30}
       SPECULATIVE_INDEXING_ENABLED: ${SPECULATIVE_INDEXING_ENABLED:-true}

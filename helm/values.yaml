@@ -91,6 +91,10 @@ global:
     # Required. MUST be the Asset Hub of the same network as PEOPLE_RPC_URL:
     # dotNS reservations are global, unrecoverable claims.
     ASSET_HUB_RPC_URL: ""
+    # Required by username-indexer (or all-in-one). The People Chain's SS58
+    # prefix, which search renders every account with; Asset Hub's own differs.
+    # "42" on paseo-next-v2 and previewnet, "0" on polkadot-test. Quote it.
+    PEOPLE_SS58_PREFIX: ""
     # Wire literal stamped into rows and responses (westend2|paseo|polkadot).
     # Read by invite-tickets only. Not the same axis as `network` above.
     PEOPLE_NETWORK: ""
@@ -153,7 +157,7 @@ workloads:
     # The longest of the five, plus the migration sets and the blocking People
     # Chain connect: username-indexer's finalized scan dominates.
     startupSeconds: 350
-    globalEnv: [BIND_ADDR, PEOPLE_RPC_URL, ASSET_HUB_RPC_URL, PEOPLE_NETWORK, QUEUE_ENABLED, ATTESTER_ACCOUNT, JWT_ED25519_PUBLIC_KEY, JWT_JWKS_JSON, METRICS_ENABLED, METRICS_ADDR, RUST_LOG, LOG_FORMAT]
+    globalEnv: [BIND_ADDR, PEOPLE_RPC_URL, ASSET_HUB_RPC_URL, PEOPLE_SS58_PREFIX, PEOPLE_NETWORK, QUEUE_ENABLED, ATTESTER_ACCOUNT, JWT_ED25519_PUBLIC_KEY, JWT_JWKS_JSON, METRICS_ENABLED, METRICS_ADDR, RUST_LOG, LOG_FORMAT]
     # THE UNION, enumerated by hand rather than computed from the five services.
     # The list growing must be a visible diff in review — that is the whole
     # control. On a `polkadot` build there is no invite-tickets surface: override
@@ -454,8 +458,8 @@ workloads:
     # Startup grace, from the compose healthcheck's start_period.
     startupSeconds: 350
     # Its source is Asset Hub's DotnsGateway::AccountNames; it reads nothing
-    # from People.
-    globalEnv: [BIND_ADDR, ASSET_HUB_RPC_URL, JWT_ED25519_PUBLIC_KEY, JWT_JWKS_JSON, METRICS_ENABLED, METRICS_ADDR, RUST_LOG, LOG_FORMAT]
+    # from People but its SS58 prefix, which is configuration.
+    globalEnv: [BIND_ADDR, ASSET_HUB_RPC_URL, PEOPLE_SS58_PREFIX, JWT_ED25519_PUBLIC_KEY, JWT_JWKS_JSON, METRICS_ENABLED, METRICS_ADDR, RUST_LOG, LOG_FORMAT]
     secretKeys: [INDEXER_DATABASE_URL]
     # Required only when POC_ENABLED is true; the service refuses to boot then.
     optionalSecretKeys: [POC_HMAC_SECRET]

@@ -46,7 +46,7 @@ pub enum UsernamesError {
     /// reservation queue is full (409).
     ///
     /// Carries the name the claim asked to *reserve*, which is what was
-    /// checked — not the base of the lite username, which the runtime never
+    /// checked — not the base of the device name, which the runtime never
     /// looks at for this leg.
     #[error("full name unavailable")]
     FullNameUnavailable { reserved: String },

@@ -74,6 +74,7 @@ pub async fn run() -> anyhow::Result<()> {
     let indexer_chain = username_indexer::AssetHubChain::connect(
         &indexer_config.asset_hub_rpc_url,
         indexer_config.storage_page_size,
+        indexer_config.people_ss58_prefix,
     )
     .await?;
     tracing::info!("connected to Asset Hub");

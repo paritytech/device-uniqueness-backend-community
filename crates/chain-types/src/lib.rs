@@ -4,14 +4,15 @@
 //! Generated People Chain types for the network this build targets.
 //!
 //! The network is chosen at **build time** by `DUB_NETWORK` (see `build.rs`):
-//! `testnet` (the default — paseo-next-v2) or
-//! `polkadot` (polkadot-test). Each has its own vendored blob,
+//! `testnet` (the default) or `polkadot` (polkadot-test). `testnet` is the
+//! `next-people-paseo` runtime, which paseo-next-v2 and previewnet both run at
+//! different versions; its vendored blob is spec 3006000 (individuality
+//! v0.3.6), previewnet's. Each network has its own vendored blob,
 //! `metadata/metadata.<network>.scale`. Refresh one with:
 //! `subxt metadata --url <people-rpc> --pallets <pallets> -f bytes -o crates/chain-types/metadata/metadata.<network>.scale`
 //! where `<pallets>` is `System,Balances,Utility,Proxy,People,PeopleLite,Resources,Members`,
 //! plus `ProofOfInk` on `testnet`; the `polkadot` runtime dropped it. (`Game`
-//! is no longer needed: its invitations went away in individuality-community
-//! #284, and with them the only Game call DUB made.)
+//! is not needed: it has no invitations, so DUB makes no Game call.)
 
 use subxt::config::transaction_extensions as tx_ext;
 #[allow(clippy::all, missing_docs, rustdoc::all)]
@@ -102,25 +103,6 @@ pub fn vendored_spec_version() -> u32 {
         .spec_version
     });
     *SPEC_VERSION
-}
-
-/// The SS58 prefix of the People runtime this build targets, read from its
-/// vendored metadata. Accounts are addressed by it across the product, also
-/// where they are read from Asset Hub, whose own prefix can differ (0 against
-/// People's 42 on `testnet`).
-pub fn people_ss58_prefix() -> u16 {
-    static PREFIX: std::sync::LazyLock<u16> = std::sync::LazyLock::new(|| {
-        use subxt::ext::scale_decode::DecodeAsType as _;
-
-        let metadata = metadata_arc();
-        let prefix = metadata
-            .pallet_by_name("System")
-            .and_then(|pallet| pallet.constant_by_name("SS58Prefix"))
-            .expect("vendored metadata carries System::SS58Prefix");
-        u16::decode_as_type(&mut prefix.value(), prefix.ty(), metadata.types())
-            .expect("System::SS58Prefix decodes as a u16")
-    });
-    *PREFIX
 }
 
 macro_rules! delegating_config {
@@ -406,16 +388,6 @@ mod tests {
     use super::*;
     use subxt::storage::Address as _;
 
-    #[test]
-    fn the_people_ss58_prefix_is_the_networks_own() {
-        let expected = if NETWORK == "testnet" { 42 } else { 0 };
-        assert_eq!(
-            people_ss58_prefix(),
-            expected,
-            "paseo-next-v2 People uses 42, polkadot-test People 0"
-        );
-    }
-
     const TUPLE_EXTENSIONS: &[&str] = &[
         "UnitTransactionExtension",
         "AuthorizeValueTransfer",
@@ -655,14 +627,14 @@ mod tests {
             extensions: ASSET_HUB_POLKADOT_2005000_EXTENSIONS,
         },
         KnownRuntime {
-            env: "paseo-next-v2",
+            env: "previewnet",
             spec_name: "next-people-paseo",
             spec_version: 3_006_000,
             tuple: TUPLE_EXTENSIONS,
             extensions: PEOPLE_V3004_EXTENSIONS,
         },
         KnownRuntime {
-            env: "paseo-next-v2 asset hub",
+            env: "previewnet asset hub",
             spec_name: "next-asset-hub-paseo",
             spec_version: 3_006_000,
             tuple: ASSET_HUB_TUPLE_EXTENSIONS,

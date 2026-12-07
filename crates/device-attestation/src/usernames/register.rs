@@ -77,7 +77,7 @@ pub struct RegisterResponse {
 
 const DEVICE_TOKEN_HEADER: &str = "Device-Token-iOS";
 
-/// Reserve a lite username and enqueue it for on-chain registration.
+/// Reserve a device name and enqueue it for on-chain registration.
 #[utoipa::path(
     post,
     path = "/api/v1/usernames",
@@ -140,7 +140,7 @@ const DEVICE_TOKEN_HEADER: &str = "Device-Token-iOS";
             the claim carries `dotns.reservedUsername` for a personhood name that is already owned \
             or whose reservation queue is full — checked against the reserved name itself, which \
             `attest` takes as its own argument and which need not be `username`. The runtime checks \
-            that leg *before* it writes the lite username, and the consumer signature covers it, so \
+            that leg *before* it writes the device name, and the consumer signature covers it, so \
             submitting would cost the whole registration and no server-side retry could rescue it. \
             Re-sign for another `dotns.reservedUsername`.",
          body = serde_json::Value,
@@ -815,7 +815,7 @@ mod tests {
     }
 
     /// The 409 names the name that was actually checked — the reserved one,
-    /// not the base of the lite username, which the runtime never consults for
+    /// not the base of the device name, which the runtime never consults for
     /// this leg and which the old message printed in its place.
     #[tokio::test]
     async fn the_full_name_conflict_names_the_reserved_name() {

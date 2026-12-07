@@ -9,10 +9,9 @@ use time::OffsetDateTime;
 
 /// Which DIM (Decentralized Identity Module) a ticket funds.
 ///
-/// Only `ProofOfInk` remains: the `Game` pallet dropped invitations (and with
-/// them `set_invite_ticket` / `sign_up_with_invite`) in individuality-community
-/// #284, so a Game ticket can no longer be registered or spent. See
-/// [`RETIRED_GAME`].
+/// Only `ProofOfInk` remains: the `Game` pallet has no invitations (no
+/// `set_invite_ticket` or `sign_up_with_invite`), so a Game ticket can no
+/// longer be registered or spent. See [`RETIRED_GAME`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dim {
     /// The Proof-of-Ink flow (`ProofOfInk` pallet).

@@ -8,12 +8,30 @@ Pre-1.0, a breaking change bumps the **minor**. Pin an exact `vX.Y.Z`.
 
 ## [Unreleased]
 
+**Upgrading.** Set `PEOPLE_SS58_PREFIX` for `username-indexer` (and
+`all-in-one`) before upgrading: `42` on paseo-next-v2 and previewnet, `0` on
+polkadot-test. Without it the indexer refuses to boot.
+
 ### Changed
 
-- **invite-tickets: Game invitation tickets are retired** (`testnet` builds),
-  following paritytech/individuality-community#284. That change removed
-  `Game.set_invite_ticket` and `sign_up_with_invite`, so joining a game takes
-  lite or full personhood. `ProofOfInk` is now the only DIM.
+- **`username-indexer` takes the People SS58 prefix from `PEOPLE_SS58_PREFIX`
+  instead of the vendored People metadata.** It is required, with no default,
+  and must be below 16384. Accounts still render with the People prefix, as
+  before; this is the first step off the vendored metadata, so the prefix no
+  longer depends on which `DUB_NETWORK` the binary was built for. The Helm chart
+  refuses to render the indexer or `all-in-one` without it, and the release
+  bundles set it per network. The indexer stamps the prefix next to its
+  checkpoint (`sync_state.ss58_prefix`, a new migration) and rebuilds the
+  projection when `PEOPLE_SS58_PREFIX` no longer matches it, so correcting a
+  wrong value re-renders every account rather than only those that change
+  later. An existing checkpoint is adopted with the configured prefix on the
+  first boot.
+- **Every chain connection logs the live runtime's `spec_name`** beside its
+  `spec_version` and `transaction_version`.
+- **invite-tickets: Game invitation tickets are retired** (`testnet` builds).
+  The People runtime no longer has `Game.set_invite_ticket` or
+  `sign_up_with_invite`, so joining a game takes devicehood or personhood.
+  `ProofOfInk` is now the only DIM.
   - `POST /api/v1/invitation-ticket/claim` with `"dim": "Game"` returns
     **`410 Gone`** (`{"error": "Game invitation tickets are retired. …"}`)
     before any other validation. Any other unknown `dim` still returns the

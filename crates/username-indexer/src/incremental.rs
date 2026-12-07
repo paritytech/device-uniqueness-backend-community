@@ -346,7 +346,7 @@ pub async fn index_speculative_window(
     let block_number = at.block_number();
     let block_number_db =
         i64::try_from(block_number).map_err(|_| IndexError::SnapshotNumber(block_number))?;
-    let ss58_prefix = crate::ss58::validate_prefix(chain_types::people_ss58_prefix())?;
+    let ss58_prefix = crate::ss58::validate_prefix(chain.people_ss58_prefix())?;
 
     let mut tx = pool.begin().await?;
     for account in &affected {
@@ -417,7 +417,7 @@ async fn index_block(
         return Ok(());
     }
 
-    let ss58_prefix = crate::ss58::validate_prefix(chain_types::people_ss58_prefix())?;
+    let ss58_prefix = crate::ss58::validate_prefix(chain.people_ss58_prefix())?;
 
     let mut tx = pool.begin().await?;
     let mut block_upserts = 0_u64;

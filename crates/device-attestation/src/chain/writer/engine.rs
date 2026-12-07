@@ -1122,7 +1122,7 @@ mod tests {
     #[test]
     fn every_reservation_leg_rejection_fails_on_the_first_pass() {
         let candidate = [7; 32];
-        // All three abort `attest` before the lite username is written, and the
+        // All three abort `attest` before the device name is written, and the
         // consumer signature covers `reserved_username`, so no resubmission
         // this writer can build would land. Retrying only spends fees.
         for error in [

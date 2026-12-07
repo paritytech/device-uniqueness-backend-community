@@ -18,13 +18,19 @@ pub async fn run() -> anyhow::Result<()> {
     tracing::info!(
         bind = %config.bind_addr,
         asset_hub_rpc = %config.asset_hub_rpc_url,
+        people_ss58_prefix = config.people_ss58_prefix,
         storage_page_size = config.storage_page_size,
         sync_interval_secs = config.sync_interval_secs,
         "starting username-indexer"
     );
 
     let pool = db::connect(&config.database_url).await?;
-    let chain = AssetHubChain::connect(&config.asset_hub_rpc_url, config.storage_page_size).await?;
+    let chain = AssetHubChain::connect(
+        &config.asset_hub_rpc_url,
+        config.storage_page_size,
+        config.people_ss58_prefix,
+    )
+    .await?;
 
     let bind_addr = config.bind_addr;
     let state = build_state(&config, pool.clone(), chain).await?;

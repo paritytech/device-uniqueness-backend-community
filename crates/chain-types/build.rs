@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 //! Selects the network this build targets from `DUB_NETWORK`. Two values,
-//! because two People runtimes: `testnet` is paseo-next-v2, `polkadot` is
-//! polkadot-test.
+//! because two People runtimes: `testnet` is `next-people-paseo` (run by
+//! paseo-next-v2 and previewnet), `polkadot` is `people-polkadot`
+//! (polkadot-test).
 
 /// Every accepted network, and whether its runtime has `ProofOfInk`
 /// invitations (the one DIM invite-tickets still mints).
