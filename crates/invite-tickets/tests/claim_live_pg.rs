@@ -59,13 +59,17 @@ async fn test_pool() -> sqlx::PgPool {
 }
 
 fn app_over(pool: sqlx::PgPool) -> axum::Router {
+    app_with_limit(pool, 1000)
+}
+
+fn app_with_limit(pool: sqlx::PgPool, rate_limit: u32) -> axum::Router {
     let key = SigningKey::from_bytes(&JWT_SEED);
     let config = Config {
         bind_addr: "127.0.0.1:0".parse().expect("valid addr"),
         database_url: "unused".to_string(),
         network: Network::Paseo,
         jwt_verifier: jwt_verify::Verifier::from_public_key(None, key.verifying_key().as_bytes()),
-        rate_limit: 1000,
+        rate_limit,
         rate_window: Duration::from_secs(60),
     };
     invite_tickets::routes(AppState::new(pool, config))
@@ -81,13 +85,17 @@ async fn seed_ticket(pool: &sqlx::PgPool, dim: Dim, network: Network) -> [u8; 32
 }
 
 fn claim_request() -> Request<Body> {
+    claim_request_for("ProofOfInk")
+}
+
+fn claim_request_for(dim: &str) -> Request<Body> {
     Request::builder()
         .method("POST")
         .uri("/api/v1/invitation-ticket/claim")
         .header("authorization", format!("Bearer {}", mint_token()))
         .header("content-type", "application/json")
         .body(Body::from(format!(
-            r#"{{"who":"{VALID_WHO}","dim":"Game"}}"#
+            r#"{{"who":"{VALID_WHO}","dim":"{dim}"}}"#
         )))
         .expect("request")
 }
@@ -106,10 +114,10 @@ async fn body_json(response: axum::response::Response) -> serde_json::Value {
 #[ignore = "requires Postgres; set INVITE_TICKETS_TEST_DATABASE_URL and run with --ignored"]
 async fn claims_the_oldest_ticket_with_the_frozen_body_and_a_verifying_signature() {
     let pool = test_pool().await;
-    let oldest = seed_ticket(&pool, Dim::Game, Network::Paseo).await;
+    let oldest = seed_ticket(&pool, Dim::ProofOfInk, Network::Paseo).await;
     tokio::time::sleep(Duration::from_millis(20)).await;
-    let _newer = seed_ticket(&pool, Dim::Game, Network::Paseo).await;
-    let _other_pool = seed_ticket(&pool, Dim::ProofOfInk, Network::Paseo).await;
+    let _newer = seed_ticket(&pool, Dim::ProofOfInk, Network::Paseo).await;
+    let _other_pool = seed_ticket(&pool, Dim::ProofOfInk, Network::Westend2).await;
 
     let app = app_over(pool.clone());
     let response = app.oneshot(claim_request()).await.expect("response");
@@ -118,7 +126,7 @@ async fn claims_the_oldest_ticket_with_the_frozen_body_and_a_verifying_signature
 
     assert_eq!(body["publicKey"], format!("0x{}", hex::encode(oldest)));
     assert_eq!(body["inviter"], INVITER);
-    assert_eq!(body["dim"], "Game");
+    assert_eq!(body["dim"], "ProofOfInk");
     assert_eq!(body["network"], "paseo");
     assert_eq!(body["claimedBy"], VALID_WHO);
     assert_eq!(body["remaining"], 1);
@@ -143,7 +151,7 @@ async fn claims_the_oldest_ticket_with_the_frozen_body_and_a_verifying_signature
         <subxt::utils::AccountId32 as std::str::FromStr>::from_str(VALID_WHO).expect("valid SS58");
     assert!(sign::verify(&oldest, &account.0, &signature));
 
-    let remaining = tickets::count_available(&pool, Dim::Game, Network::Paseo)
+    let remaining = tickets::count_available(&pool, Dim::ProofOfInk, Network::Paseo)
         .await
         .expect("count");
     assert_eq!(remaining, 1);
@@ -153,7 +161,7 @@ async fn claims_the_oldest_ticket_with_the_frozen_body_and_a_verifying_signature
 #[ignore = "requires Postgres; set INVITE_TICKETS_TEST_DATABASE_URL and run with --ignored"]
 async fn concurrent_claims_on_one_ticket_yield_exactly_one_winner() {
     let pool = test_pool().await;
-    seed_ticket(&pool, Dim::Game, Network::Paseo).await;
+    seed_ticket(&pool, Dim::ProofOfInk, Network::Paseo).await;
     let app = app_over(pool.clone());
 
     let (a, b) = tokio::join!(
@@ -184,7 +192,7 @@ async fn concurrent_claims_on_one_ticket_yield_exactly_one_winner() {
 #[ignore = "requires Postgres; set INVITE_TICKETS_TEST_DATABASE_URL and run with --ignored"]
 async fn race_loser_body_is_the_frozen_409() {
     let pool = test_pool().await;
-    seed_ticket(&pool, Dim::Game, Network::Paseo).await;
+    seed_ticket(&pool, Dim::ProofOfInk, Network::Paseo).await;
 
     let mut tx = pool.begin().await.expect("begin");
     sqlx::query("SELECT public_key FROM invite_tickets FOR UPDATE")
@@ -200,4 +208,77 @@ async fn race_loser_body_is_the_frozen_409() {
         serde_json::json!({ "error": "Ticket race lost" })
     );
     tx.rollback().await.expect("rollback");
+}
+
+/// Not ignored: a Game claim never reaches the database, so a lazy pool that
+/// never connects is enough.
+#[tokio::test]
+async fn retired_game_claims_are_still_rate_limited() {
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .connect_lazy("postgres://unused@127.0.0.1:1/unused")
+        .expect("lazy pool");
+    let app = app_with_limit(pool, 1);
+
+    let response = app
+        .clone()
+        .oneshot(claim_request_for("Game"))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), 410);
+
+    let response = app
+        .oneshot(claim_request_for("Game"))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), 429);
+    assert!(response.headers().contains_key("retry-after"));
+}
+
+#[tokio::test]
+#[ignore = "requires Postgres; set INVITE_TICKETS_TEST_DATABASE_URL and run with --ignored"]
+async fn retired_game_tickets_are_gone_and_never_handed_out() {
+    let pool = test_pool().await;
+    // A Game row minted before the runtime dropped Game invitations: still
+    // stored, older than anything else, and never claimable again.
+    let legacy = sign::generate_seed();
+    let legacy_key = TicketKeypair::from_stored_secret(&legacy).expect("valid seed");
+    sqlx::query(
+        "INSERT INTO invite_tickets (public_key, private_key, dim, network, inviter) \
+         VALUES ($1, $2, 'Game', 'paseo', $3)",
+    )
+    .bind(legacy_key.public_bytes().to_vec())
+    .bind(legacy.to_vec())
+    .bind(INVITER)
+    .execute(&pool)
+    .await
+    .expect("insert legacy Game row");
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let current = seed_ticket(&pool, Dim::ProofOfInk, Network::Paseo).await;
+
+    let app = app_over(pool.clone());
+    let response = app
+        .clone()
+        .oneshot(claim_request_for("Game"))
+        .await
+        .expect("response");
+    assert_eq!(response.status(), 410);
+    assert_eq!(
+        body_json(response).await,
+        serde_json::json!({
+            "error": "Game invitation tickets are retired. Joining a game requires lite or full personhood."
+        })
+    );
+
+    let response = app.oneshot(claim_request()).await.expect("response");
+    assert_eq!(response.status(), 200);
+    let body = body_json(response).await;
+    assert_eq!(body["publicKey"], format!("0x{}", hex::encode(current)));
+    assert_eq!(body["remaining"], 0);
+
+    let legacy_state: String =
+        sqlx::query_scalar("SELECT state FROM invite_tickets WHERE dim = 'Game'")
+            .fetch_one(&pool)
+            .await
+            .expect("legacy row");
+    assert_eq!(legacy_state, "available");
 }

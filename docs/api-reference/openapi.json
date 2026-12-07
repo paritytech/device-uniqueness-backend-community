@@ -936,6 +936,9 @@
           "409": {
             "description": "Ticket race lost — a concurrent request claimed the contended ticket."
           },
+          "410": {
+            "description": "`dim` is `Game`. The People runtime no longer has Game invitations (players join with lite or full personhood), so no Game ticket is issued. Checked before any other field, and still counted against the per-subject rate limit."
+          },
           "422": {
             "description": "Pool exhausted — no `available` ticket in the `(dim, network)` pool."
           },
@@ -1664,8 +1667,8 @@
           },
           "dim": {
             "type": "string",
-            "description": "DIM to claim a ticket for: `Game` or `ProofOfInk`.",
-            "example": "Game"
+            "description": "DIM to claim a ticket for: `ProofOfInk`. `Game` is retired and\nanswers `410 Gone`.",
+            "example": "ProofOfInk"
           }
         }
       },
@@ -1696,8 +1699,8 @@
           },
           "dim": {
             "type": "string",
-            "description": "DIM the ticket funds: `Game` or `ProofOfInk`.",
-            "example": "Game"
+            "description": "DIM the ticket funds: `ProofOfInk`.",
+            "example": "ProofOfInk"
           },
           "network": {
             "type": "string",
@@ -2033,7 +2036,7 @@
     },
     {
       "name": "Invitation Tickets",
-      "description": "Synchronous invitation-credential claims from a pre-staged, on-chain-registered sr25519 keypair pool. The route the shipping iOS/Android apps call for Game / ProofOfInk credentials."
+      "description": "Synchronous invitation-credential claims from a pre-staged, on-chain-registered sr25519 keypair pool. The route the shipping iOS/Android apps call for ProofOfInk credentials. Game invitations are retired: joining a game takes lite or full personhood."
     },
     {
       "name": "TURN",

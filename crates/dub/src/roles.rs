@@ -21,7 +21,7 @@ pub mod username_indexer;
 /// rather than against a second hand-written list.
 ///
 /// The invite-tickets roles are compiled in only where the People runtime has
-/// `Game` and `ProofOfInk`: `DUB_NETWORK=testnet`, but not `polkadot`.
+/// `ProofOfInk` invitations: `DUB_NETWORK=testnet`, but not `polkadot`.
 pub const ROLES: &[&str] = &[
     "device-attestation-api",
     "username-indexer",

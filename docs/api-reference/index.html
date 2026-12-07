@@ -2157,6 +2157,7 @@ against the base of the lite username in the same claim.</td></tr>
             <span class="chip red">400</span>
             <span class="chip red">401</span>
             <span class="chip blue">409</span>
+            <span class="chip red">410</span>
             <span class="chip red">422</span>
             <span class="chip yellow">429</span>
             <span class="chip red">500</span>
@@ -2176,7 +2177,8 @@ against the base of the lite username in the same claim.</td></tr>
               </thead>
               <tbody>
                 <tr><td class="name">who</td><td class="type">string</td><td class="req yes">yes</td><td class="desc">SS58 address to claim a ticket for (any valid SS58 prefix).</td></tr>
-                <tr><td class="name">dim</td><td class="type">string</td><td class="req yes">yes</td><td class="desc">DIM to claim a ticket for: <code>Game</code> or <code>ProofOfInk</code>.</td></tr>
+                <tr><td class="name">dim</td><td class="type">string</td><td class="req yes">yes</td><td class="desc">DIM to claim a ticket for: <code>ProofOfInk</code>. <code>Game</code> is retired and
+answers <code>410 Gone</code>.</td></tr>
               </tbody>
             </table>
           </div>
@@ -2187,7 +2189,7 @@ against the base of the lite username in the same claim.</td></tr>
             </div>
 <pre><span class="p">{</span>
   <span class="s">"who"</span><span class="p">:</span> <span class="s">"5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty"</span><span class="p">,</span>
-  <span class="s">"dim"</span><span class="p">:</span> <span class="s">"Game"</span>
+  <span class="s">"dim"</span><span class="p">:</span> <span class="s">"ProofOfInk"</span>
 <span class="p">}</span></pre>
           </div>
           <div class="code-block">
@@ -2198,7 +2200,7 @@ against the base of the lite username in the same claim.</td></tr>
 <pre><span class="p">{</span>
   <span class="s">"publicKey"</span><span class="p">:</span> <span class="s">"0xda8ab326da384dd49d5f12543b58acae730af7388b9348c51af6ee3a0962864d"</span><span class="p">,</span>
   <span class="s">"inviter"</span><span class="p">:</span> <span class="s">"5C4hrfjw9DjXZTzV3MwzrrAr9P1MJhSrvWGWqi1eSuyUpnhM"</span><span class="p">,</span>
-  <span class="s">"dim"</span><span class="p">:</span> <span class="s">"Game"</span><span class="p">,</span>
+  <span class="s">"dim"</span><span class="p">:</span> <span class="s">"ProofOfInk"</span><span class="p">,</span>
   <span class="s">"network"</span><span class="p">:</span> <span class="s">"paseo"</span><span class="p">,</span>
   <span class="s">"claimedBy"</span><span class="p">:</span> <span class="s">"5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty"</span><span class="p">,</span>
   <span class="s">"createdAt"</span><span class="p">:</span> <span class="s">"2026-07-01T10:20:30.400Z"</span><span class="p">,</span>
@@ -2235,6 +2237,13 @@ against the base of the lite username in the same claim.</td></tr>
                 <span class="sc-label">CONFLICT</span>
               </div>
               <div class="sc-desc">Ticket race lost — a concurrent request claimed the contended ticket.</div>
+            </div>
+            <div class="status-card">
+              <div class="sc-head">
+                <span class="sc-code c410">410</span>
+                <span class="sc-label">410</span>
+              </div>
+              <div class="sc-desc"><code>dim</code> is <code>Game</code>. The People runtime no longer has Game invitations (players join with lite or full personhood), so no Game ticket is issued. Checked before any other field, and still counted against the per-subject rate limit.</div>
             </div>
             <div class="status-card">
               <div class="sc-head">
