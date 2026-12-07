@@ -12,8 +12,9 @@ pub struct ClaimRequest {
     /// SS58 address to claim a ticket for (any valid SS58 prefix).
     #[schema(example = "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty")]
     pub who: String,
-    /// DIM to claim a ticket for: `Game` or `ProofOfInk`.
-    #[schema(example = "Game")]
+    /// DIM to claim a ticket for: `ProofOfInk`. `Game` is retired and
+    /// answers `410 Gone`.
+    #[schema(example = "ProofOfInk")]
     pub dim: String,
 }
 
@@ -32,8 +33,8 @@ pub struct ClaimResponse {
     /// SS58 address of the inviter that registered the ticket on-chain.
     #[schema(example = "5C4hrfjw9DjXZTzV3MwzrrAr9P1MJhSrvWGWqi1eSuyUpnhM")]
     pub inviter: String,
-    /// DIM the ticket funds: `Game` or `ProofOfInk`.
-    #[schema(example = "Game")]
+    /// DIM the ticket funds: `ProofOfInk`.
+    #[schema(example = "ProofOfInk")]
     pub dim: String,
     /// Network the ticket is registered on: `westend2`, `paseo`, or `polkadot`.
     #[schema(example = "paseo")]
@@ -93,7 +94,8 @@ impl Modify for SecurityAddon {
         (name = "Invitation Tickets",
          description = "Synchronous invitation-credential claims from a pre-staged, \
 on-chain-registered sr25519 keypair pool. The route the shipping iOS/Android apps \
-call for Game / ProofOfInk credentials.")
+call for ProofOfInk credentials. Game invitations are retired: joining a game takes lite \
+or full personhood.")
     ),
     paths(crate::http::claim_ticket),
     components(schemas(ClaimRequest, ClaimResponse)),

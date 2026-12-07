@@ -9,7 +9,9 @@
 //! `metadata/metadata.<network>.scale`. Refresh one with:
 //! `subxt metadata --url <people-rpc> --pallets <pallets> -f bytes -o crates/chain-types/metadata/metadata.<network>.scale`
 //! where `<pallets>` is `System,Balances,Utility,Proxy,People,PeopleLite,Resources,Members`,
-//! plus `Game,ProofOfInk` on `testnet`; the `polkadot` runtime dropped them.
+//! plus `ProofOfInk` on `testnet`; the `polkadot` runtime dropped it. (`Game`
+//! is no longer needed: its invitations went away in individuality-community
+//! #284, and with them the only Game call DUB made.)
 
 use subxt::config::transaction_extensions as tx_ext;
 #[allow(clippy::all, missing_docs, rustdoc::all)]
@@ -888,12 +890,8 @@ mod tests {
 
     #[cfg(invite_tickets)]
     #[test]
-    fn builds_set_invite_ticket_calls() {
+    fn builds_set_invite_ticket_call() {
         let ticket = subxt::utils::AccountId32([0u8; 32]);
-        let game = people::tx().game().set_invite_ticket(ticket);
-        assert_eq!(game.pallet_name(), "Game");
-        assert_eq!(game.call_name(), "set_invite_ticket");
-
         let poi = people::tx().proof_of_ink().set_invite_ticket(ticket);
         assert_eq!(poi.pallet_name(), "ProofOfInk");
         assert_eq!(poi.call_name(), "set_invite_ticket");
@@ -901,11 +899,7 @@ mod tests {
 
     #[cfg(invite_tickets)]
     #[test]
-    fn builds_available_invites_queries() {
-        let game = people::storage().game().available_invites();
-        assert_eq!(game.pallet_name(), "Game");
-        assert_eq!(game.entry_name(), "AvailableInvites");
-
+    fn builds_available_invites_query() {
         let poi = people::storage().proof_of_ink().available_invites();
         assert_eq!(poi.pallet_name(), "ProofOfInk");
         assert_eq!(poi.entry_name(), "AvailableInvites");

@@ -98,6 +98,9 @@ where
     }
 }
 
+/// The field message for every bad `dim`.
+const DIM_OPTIONS: &str = "expected one of \"ProofOfInk\"";
+
 /// Validated `POST /api/v1/invitation-ticket/claim` body.
 #[derive(Debug)]
 struct ClaimRequest {
@@ -107,8 +110,15 @@ struct ClaimRequest {
     dim: Dim,
 }
 
+/// Whether the body asks for the retired Game DIM — answered `410 Gone` before
+/// any other validation, so an old app build gets the one message that tells
+/// it what changed rather than a field error.
+fn names_retired_dim(body: &serde_json::Value) -> bool {
+    body.get("dim").and_then(serde_json::Value::as_str) == Some(tickets::RETIRED_GAME)
+}
+
 /// Validate the request body (`who`: non-empty valid-SS58 string, `dim`:
-/// `Game | ProofOfInk`). Checks are non-aborting, so an empty `who` reports
+/// `ProofOfInk`). Checks are non-aborting, so an empty `who` reports
 /// both the min-length failure and the SS58 failure.
 fn validate_body(body: &serde_json::Value) -> Result<ClaimRequest, Vec<FieldError>> {
     if !body.is_object() {
@@ -159,7 +169,7 @@ fn validate_body(body: &serde_json::Value) -> Result<ClaimRequest, Vec<FieldErro
     };
     if dim.is_none() {
         errors.push(FieldError {
-            message: "expected one of \"Game\"|\"ProofOfInk\"".to_string(),
+            message: DIM_OPTIONS.to_string(),
             field: "dim".to_string(),
         });
     }
@@ -200,6 +210,10 @@ verification.",
         (status = 409, description = "Ticket race lost — a concurrent request claimed the \
 contended ticket.",
          example = json!({ "error": "Ticket race lost" })),
+        (status = 410, description = "`dim` is `Game`. The People runtime no longer has Game \
+invitations (players join with lite or full personhood), so no Game ticket is issued. \
+Checked before any other field, and still counted against the per-subject rate limit.",
+         example = json!({ "error": crate::http::error::DIM_RETIRED_MESSAGE })),
         (status = 422, description = "Pool exhausted — no `available` ticket in the \
 `(dim, network)` pool.",
          example = json!({ "error": "Pool exhausted" })),
@@ -218,6 +232,12 @@ pub(crate) async fn claim_ticket(
     // 400.
     let body: serde_json::Value =
         serde_json::from_slice(&body).map_err(|_| AppError::MalformedJson)?;
+    if names_retired_dim(&body) {
+        // Still charged to the subject: an old build retrying its Game claim
+        // in a loop is throttled with a 429 + `Retry-After`, as before.
+        check_rate_limit(&state, auth.subject).await?;
+        return Err(AppError::DimRetired);
+    }
     let request = validate_body(&body).map_err(AppError::InvalidBody)?;
     check_rate_limit(&state, auth.subject).await?;
 
@@ -285,9 +305,9 @@ mod tests {
 
     #[test]
     fn accepts_valid_body() {
-        let body = json!({ "who": VALID_WHO, "dim": "Game" });
+        let body = json!({ "who": VALID_WHO, "dim": "ProofOfInk" });
         let parsed = validate_body(&body).expect("valid");
-        assert_eq!(parsed.dim, Dim::Game);
+        assert_eq!(parsed.dim, Dim::ProofOfInk);
         assert_eq!(parsed.who, VALID_WHO);
         assert_eq!(
             parsed.who_account,
@@ -301,12 +321,13 @@ mod tests {
         let pointers: Vec<&str> = errors.iter().map(|e| e.field.as_str()).collect();
         assert_eq!(pointers, vec!["who", "dim"]);
         assert_eq!(errors[0].message, "expected string, received nothing");
-        assert_eq!(errors[1].message, "expected one of \"Game\"|\"ProofOfInk\"");
+        assert_eq!(errors[1].message, DIM_OPTIONS);
     }
 
     #[test]
     fn rejects_invalid_ss58_with_the_refine_message() {
-        let errors = validate_body(&json!({ "who": "not-an-address", "dim": "Game" })).unwrap_err();
+        let errors =
+            validate_body(&json!({ "who": "not-an-address", "dim": "ProofOfInk" })).unwrap_err();
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].message, "Invalid SS58 address format");
         assert_eq!(errors[0].field, "who");
@@ -315,13 +336,13 @@ mod tests {
     #[test]
     fn rejects_ss58_with_a_corrupted_checksum() {
         let corrupted = format!("{}z", &VALID_WHO[..VALID_WHO.len() - 1]);
-        let errors = validate_body(&json!({ "who": corrupted, "dim": "Game" })).unwrap_err();
+        let errors = validate_body(&json!({ "who": corrupted, "dim": "ProofOfInk" })).unwrap_err();
         assert_eq!(errors[0].message, "Invalid SS58 address format");
     }
 
     #[test]
     fn empty_who_reports_both_min_length_and_ss58_failures() {
-        let errors = validate_body(&json!({ "who": "", "dim": "Game" })).unwrap_err();
+        let errors = validate_body(&json!({ "who": "", "dim": "ProofOfInk" })).unwrap_err();
         let details: Vec<&str> = errors.iter().map(|e| e.message.as_str()).collect();
         assert_eq!(
             details,
@@ -333,8 +354,27 @@ mod tests {
     fn rejects_unknown_dim_with_the_uniform_option_message() {
         let errors = validate_body(&json!({ "who": VALID_WHO, "dim": "Chess" })).unwrap_err();
         assert_eq!(errors.len(), 1);
-        assert_eq!(errors[0].message, "expected one of \"Game\"|\"ProofOfInk\"");
+        assert_eq!(errors[0].message, DIM_OPTIONS);
         assert_eq!(errors[0].field, "dim");
+    }
+
+    #[test]
+    fn game_is_retired_not_unknown() {
+        assert!(names_retired_dim(
+            &json!({ "who": VALID_WHO, "dim": "Game" })
+        ));
+        // Whatever `who` holds: the 410 is about the DIM.
+        assert!(names_retired_dim(&json!({ "who": "", "dim": "Game" })));
+        assert!(!names_retired_dim(
+            &json!({ "who": VALID_WHO, "dim": "ProofOfInk" })
+        ));
+        assert!(!names_retired_dim(
+            &json!({ "who": VALID_WHO, "dim": "game" })
+        ));
+        assert!(!names_retired_dim(&json!({ "who": VALID_WHO })));
+        // Validation alone still treats it as an unknown DIM.
+        let errors = validate_body(&json!({ "who": VALID_WHO, "dim": "Game" })).unwrap_err();
+        assert_eq!(errors[0].message, DIM_OPTIONS);
     }
 
     #[test]

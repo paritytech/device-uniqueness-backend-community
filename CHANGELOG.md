@@ -8,6 +8,23 @@ Pre-1.0, a breaking change bumps the **minor**. Pin an exact `vX.Y.Z`.
 
 ## [Unreleased]
 
+### Changed
+
+- **invite-tickets: Game invitation tickets are retired** (`testnet` builds),
+  following paritytech/individuality-community#284. That change removed
+  `Game.set_invite_ticket` and `sign_up_with_invite`, so joining a game takes
+  lite or full personhood. `ProofOfInk` is now the only DIM.
+  - `POST /api/v1/invitation-ticket/claim` with `"dim": "Game"` returns
+    **`410 Gone`** (`{"error": "Game invitation tickets are retired. …"}`)
+    before any other validation. Any other unknown `dim` still returns the
+    `400` field error, whose message now lists only `"ProofOfInk"`.
+  - `invite-tickets-pool` no longer mints Game tickets. `POOL_DIMS` now
+    defaults to `ProofOfInk` (`.env.example`, compose and the chart too). An
+    environment that still names `Game` gets a deprecation `WARN` and the
+    entry is skipped. `POOL_DIMS=Game` on its own fails at boot.
+  - Game rows already in the `invite_tickets` table stay there and are never
+    claimed. No migration.
+
 ## [0.10.0] - 2026-12-02
 
 Runtime versions this release targets:

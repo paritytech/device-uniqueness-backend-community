@@ -121,7 +121,7 @@ For anything past that you need, on whichever network you target:
 
 The binary is **built for one People runtime**: `DUB_NETWORK` is `testnet` (the
 default — paseo-next-v2) or `polkadot` (polkadot-test). It picks
-the vendored People metadata and, on `polkadot` — whose runtime has no `Game` /
+the vendored People metadata and, on `polkadot` — whose runtime has no
 `ProofOfInk` — leaves the invite-tickets services out. Set it in `.env` before
 building, together with `COMPOSE_PROFILES` and the RPC endpoints; see
 [Choosing a network](docs/operations.md#choosing-a-network).

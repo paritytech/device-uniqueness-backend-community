@@ -220,7 +220,7 @@
       "id": 13,
       "type": "timeseries",
       "title": "Invite pool depth (unclaimed tickets)",
-      "description": "Pre-registered ticket keypairs waiting in invite-tickets' database, per DIM. This is what a claim consumes: at zero the shipping apps' Game / ProofOfInk claims fail synchronously, whatever the rest of the stack reports.",
+      "description": "Pre-registered ticket keypairs waiting in invite-tickets' database, per DIM. This is what a claim consumes: at zero the shipping apps' ProofOfInk claims fail synchronously, whatever the rest of the stack reports.",
       "datasource": { "type": "prometheus", "uid": "dub-prometheus" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 21 },
       "targets": [

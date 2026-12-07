@@ -8,19 +8,27 @@ use sqlx::{PgPool, Row as _};
 use time::OffsetDateTime;
 
 /// Which DIM (Decentralized Identity Module) a ticket funds.
+///
+/// Only `ProofOfInk` remains: the `Game` pallet dropped invitations (and with
+/// them `set_invite_ticket` / `sign_up_with_invite`) in individuality-community
+/// #284, so a Game ticket can no longer be registered or spent. See
+/// [`RETIRED_GAME`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dim {
-    /// The game personhood flow (`Game` pallet). Shipping priority.
-    Game,
     /// The Proof-of-Ink flow (`ProofOfInk` pallet).
     ProofOfInk,
 }
+
+/// The wire/DB literal of the retired Game DIM. Still recognised, so a claim
+/// for it answers `410 Gone` and a stale `POOL_DIMS` entry is skipped with a
+/// warning instead of failing as an unknown value. Rows already stored under
+/// it stay in the table, unclaimable.
+pub const RETIRED_GAME: &str = "Game";
 
 impl Dim {
     /// The wire/DB literal.
     pub fn as_str(self) -> &'static str {
         match self {
-            Dim::Game => "Game",
             Dim::ProofOfInk => "ProofOfInk",
         }
     }
@@ -31,7 +39,6 @@ impl FromStr for Dim {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s {
-            "Game" => Ok(Dim::Game),
             "ProofOfInk" => Ok(Dim::ProofOfInk),
             _ => Err(()),
         }
@@ -275,7 +282,7 @@ mod tests {
         let body = claim_response(
             &ticket,
             &[0xcd; 64],
-            Dim::Game,
+            Dim::ProofOfInk,
             Network::Paseo,
             "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty",
             datetime!(2026-07-02 11:00:00 UTC),
@@ -286,7 +293,7 @@ mod tests {
             serde_json::json!({
                 "publicKey": format!("0x{}", "ab".repeat(32)),
                 "inviter": "5C4hrfjw9DjXZTzV3MwzrrAr9P1MJhSrvWGWqi1eSuyUpnhM",
-                "dim": "Game",
+                "dim": "ProofOfInk",
                 "network": "paseo",
                 "claimedBy": "5FHneW46xGXgs5mUiveU4sbTyGBzmstUspZC92UhjJM694ty",
                 "createdAt": "2026-07-01T10:20:30.400Z",

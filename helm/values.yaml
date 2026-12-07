@@ -354,7 +354,7 @@ workloads:
     secretKeys: [INVITE_TICKETS_DATABASE_URL, INVITER_SIGNER_SURI]
     env:
       POOL_BATCH_MAX: "100"
-      POOL_DIMS: "Game,ProofOfInk"
+      POOL_DIMS: "ProofOfInk"
       POOL_FINALIZE_SECS: "60"
       POOL_INTERVAL_SECS: "6"
       POOL_TARGET_SIZE: "10000"
