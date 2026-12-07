@@ -5792,6 +5792,7 @@ dependencies = [
  "http-body-util",
  "http-common",
  "jwt-verify",
+ "metrics",
  "rand 0.8.6",
  "reqwest",
  "serde",

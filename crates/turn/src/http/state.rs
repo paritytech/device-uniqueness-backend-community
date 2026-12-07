@@ -34,15 +34,79 @@ pub struct ProofState {
     /// alias is context-derived, so this budget is already per person *and*
     /// product.
     pub alias_limiter: RateLimiter,
-    /// Bounded ring-VRF verification slots; excess requests wait briefly.
+    /// Bounded ring-VRF verification slots; excess requests queue for one.
     pub permits: Arc<tokio::sync::Semaphore>,
-    /// Bounds requests waiting for a verification slot.
+    /// Bounds requests queued for a verification slot (`max_waiters`).
     pub waiters: Arc<tokio::sync::Semaphore>,
+    /// How long a queued request waits for a slot before receiving 503.
+    pub max_wait: std::time::Duration,
+    /// Size of `permits`, for the saturation warning.
+    concurrency: usize,
+    /// Size of `waiters`, for the saturation warning.
+    max_waiters: usize,
+    /// Throttles the saturation warning to one line per interval.
+    busy_log: BusyLog,
 }
 
-/// How long a caller waits for a verification slot before receiving 503.
-pub const PERMIT_WAIT: std::time::Duration = std::time::Duration::from_millis(50);
-pub const MAX_PERMIT_WAITERS: usize = 64;
+/// Why a proof request found no verification slot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BusyReason {
+    /// The queue for a slot was already at `max_waiters`.
+    QueueFull,
+    /// The request queued for `max_wait` without a slot coming free.
+    WaitTimeout,
+}
+
+impl BusyReason {
+    fn label(self) -> &'static str {
+        match self {
+            BusyReason::QueueFull => "queue_full",
+            BusyReason::WaitTimeout => "wait_timeout",
+        }
+    }
+}
+
+/// At most one saturation warning per this long, per process. A burst turns
+/// away thousands of requests in seconds; one line per request would bury the
+/// rest of the log, and the counter carries the exact number.
+const BUSY_LOG_INTERVAL_SECS: u64 = 5;
+
+/// One `warn` per [`BUSY_LOG_INTERVAL_SECS`], carrying how many requests were
+/// turned away since the previous line.
+#[derive(Default)]
+struct BusyLog {
+    /// Seconds since `UNIX_EPOCH` when the last line was written (0: never).
+    last_logged: std::sync::atomic::AtomicU64,
+    /// Requests turned away since the last line, including this one.
+    rejected: std::sync::atomic::AtomicU64,
+}
+
+impl BusyLog {
+    fn record(&self, reason: BusyReason, concurrency: usize, max_waiters: usize) {
+        use std::sync::atomic::Ordering;
+        self.rejected.fetch_add(1, Ordering::Relaxed);
+        let now = super::now_unix();
+        let last = self.last_logged.load(Ordering::Relaxed);
+        if now.saturating_sub(last) < BUSY_LOG_INTERVAL_SECS {
+            return;
+        }
+        if self
+            .last_logged
+            .compare_exchange(last, now, Ordering::Relaxed, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        let rejected = self.rejected.swap(0, Ordering::Relaxed);
+        tracing::warn!(
+            reason = reason.label(),
+            rejected,
+            concurrency,
+            max_waiters,
+            "proof verification saturated; answering 503"
+        );
+    }
+}
 
 impl ProofState {
     /// Assemble proof state over an externally owned root cache (the caller
@@ -66,8 +130,21 @@ impl ProofState {
             roots,
             alias_limiter,
             permits: Arc::new(tokio::sync::Semaphore::new(config.concurrency)),
-            waiters: Arc::new(tokio::sync::Semaphore::new(MAX_PERMIT_WAITERS)),
+            waiters: Arc::new(tokio::sync::Semaphore::new(config.max_waiters)),
+            max_wait: config.max_wait,
+            concurrency: config.concurrency,
+            max_waiters: config.max_waiters,
+            busy_log: BusyLog::default(),
         }
+    }
+
+    /// Count and log a request turned away for want of a verification slot,
+    /// and return the 503 it is answered with.
+    pub fn busy(&self, reason: BusyReason) -> super::error::AppError {
+        metrics::counter!("dub_turn_proof_busy_total", "reason" => reason.label()).increment(1);
+        self.busy_log
+            .record(reason, self.concurrency, self.max_waiters);
+        super::error::AppError::ProofBusy
     }
 }
 

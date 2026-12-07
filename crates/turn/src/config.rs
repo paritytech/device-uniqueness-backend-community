@@ -18,6 +18,14 @@ use crate::credentials::Algorithm;
 /// timestamp.
 pub const PROOF_MAX_SKEW_SECS: u64 = 60;
 pub const PROOF_ROOT_REFRESH: std::time::Duration = std::time::Duration::from_secs(30);
+/// Default `TURN_PROOF_MAX_WAIT_MS`: how long a request queues for a
+/// verification slot. Clients give one fetch 5 s, and the verification itself
+/// runs after the wait, so 3 s leaves that margin.
+pub const DEFAULT_PROOF_MAX_WAIT_MS: &str = "3000";
+/// Default `TURN_PROOF_MAX_WAITERS`: the queue depth per process. A waiter
+/// holds only its request, so the bound guards memory, not CPU; size it to
+/// what the process verifies within `TURN_PROOF_MAX_WAIT_MS`.
+pub const DEFAULT_PROOF_MAX_WAITERS: &str = "1024";
 /// How stale a ring-root snapshot may be and still verify a proof.
 ///
 /// Twenty missed refreshes. An RPC outage keeps the last snapshot so issuance
@@ -279,8 +287,15 @@ pub struct ProofConfig {
     /// can express; an unlisted product is refused before verification.
     pub contexts: BTreeMap<String, [u8; 32]>,
     /// Concurrent ring-VRF verifications. Defaults to available CPUs minus
-    /// one (floor 1); saturated requests wait briefly, then fail with 503.
+    /// one (floor 1); saturated requests queue, then fail with 503.
     pub concurrency: usize,
+    /// How long a queued request waits for a verification slot before it is
+    /// answered 503. Kept under the clients' fetch timeout so a burst is
+    /// absorbed by the queue rather than turned into retries.
+    pub max_wait: std::time::Duration,
+    /// Requests that may queue for a slot at once. A request arriving with
+    /// the queue full is answered 503 immediately, without waiting.
+    pub max_waiters: usize,
 }
 
 /// The contexts and identifiers are not secret, but keep `Debug` compact.
@@ -298,6 +313,8 @@ impl std::fmt::Debug for ProofConfig {
                     .collect::<Vec<_>>(),
             )
             .field("concurrency", &self.concurrency)
+            .field("max_wait", &self.max_wait)
+            .field("max_waiters", &self.max_waiters)
             .finish()
     }
 }
@@ -312,12 +329,22 @@ impl ProofConfig {
         let concurrency = proof_concurrency(
             &std::env::var("TURN_PROOF_CONCURRENCY").unwrap_or_else(|_| "auto".to_string()),
         )?;
+        let max_wait_ms: u64 = positive(
+            "TURN_PROOF_MAX_WAIT_MS",
+            parse_var("TURN_PROOF_MAX_WAIT_MS", DEFAULT_PROOF_MAX_WAIT_MS)?,
+        )?;
+        let max_waiters: usize = positive(
+            "TURN_PROOF_MAX_WAITERS",
+            parse_var("TURN_PROOF_MAX_WAITERS", DEFAULT_PROOF_MAX_WAITERS)?,
+        )?;
         let suffix: u32 = parse_var("TURN_PROOF_CONTEXT_SUFFIX", "0")?;
         Ok(Some(Self {
             rpc_url: required_var("TURN_PROOF_RPC_URL")?,
             genesis: hex32("TURN_PROOF_GENESIS", &required_var("TURN_PROOF_GENESIS")?)?,
             contexts: contexts(&required_var("TURN_PROOF_PRODUCTS")?, suffix)?,
             concurrency,
+            max_wait: std::time::Duration::from_millis(max_wait_ms),
+            max_waiters,
         }))
     }
 }
@@ -498,6 +525,49 @@ mod provider_tests {
     }
 
     const SECRET_B64: &str = "ZGV2LXNlY3JldA==";
+
+    const PROOF_ENV: [(&str, &str); 4] = [
+        ("TURN_PROOF_ENABLED", "true"),
+        ("TURN_PROOF_RPC_URL", "ws://unused.invalid"),
+        (
+            "TURN_PROOF_GENESIS",
+            "0x0707070707070707070707070707070707070707070707070707070707070707",
+        ),
+        ("TURN_PROOF_PRODUCTS", "vox.dot"),
+    ];
+
+    #[test]
+    fn the_proof_queue_defaults_to_a_wait_under_the_client_timeout() {
+        let _guard = ENV_LOCK.lock().expect("lock");
+        let _env = Env::set(&PROOF_ENV);
+        let proof = ProofConfig::from_env().expect("valid").expect("enabled");
+        assert_eq!(proof.max_wait, std::time::Duration::from_millis(3000));
+        assert_eq!(proof.max_waiters, 1024);
+    }
+
+    #[test]
+    fn the_proof_queue_is_tunable_and_refuses_zero() {
+        let _guard = ENV_LOCK.lock().expect("lock");
+        let _env = Env::set(&PROOF_ENV);
+        let _tuned = Env::set(&[
+            ("TURN_PROOF_MAX_WAIT_MS", "1500"),
+            ("TURN_PROOF_MAX_WAITERS", "4096"),
+        ]);
+        let proof = ProofConfig::from_env().expect("valid").expect("enabled");
+        assert_eq!(proof.max_wait, std::time::Duration::from_millis(1500));
+        assert_eq!(proof.max_waiters, 4096);
+
+        for key in ["TURN_PROOF_MAX_WAIT_MS", "TURN_PROOF_MAX_WAITERS"] {
+            std::env::set_var(key, "0");
+            assert!(ProofConfig::from_env().is_err(), "{key}=0 must be refused");
+            std::env::set_var(key, "soon");
+            assert!(
+                ProofConfig::from_env().is_err(),
+                "{key}=soon must be refused"
+            );
+            std::env::set_var(key, "100");
+        }
+    }
 
     #[test]
     fn the_default_provider_is_cloudflare_and_needs_its_own_vars() {

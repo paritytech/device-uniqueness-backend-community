@@ -2481,7 +2481,7 @@ server's accepted skew.</td></tr>
                 <span class="sc-code c503">503</span>
                 <span class="sc-label">UNAVAILABLE</span>
               </div>
-              <div class="sc-desc">Verification unavailable: no ring-root snapshot yet (chain unreachable since boot), the bounded waiter queue is full, or all verification slots remained busy for the bounded wait. Also returned when the proof verified but the credential provider could not issue and no cached credential was usable, which only the Cloudflare provider can do. Saturation and provider responses include <code>Retry-After</code>.</div>
+              <div class="sc-desc">Verification unavailable: no ring-root snapshot yet (chain unreachable since boot), the queue for a verification slot is full, or every slot stayed busy for <code>TURN_PROOF_MAX_WAIT_MS</code>. Also returned when the proof verified but the credential provider could not issue and no cached credential was usable, which only the Cloudflare provider can do. Saturation and provider responses include <code>Retry-After</code>.</div>
             </div>
           </div>
         </div>

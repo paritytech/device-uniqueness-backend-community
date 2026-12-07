@@ -1042,7 +1042,7 @@
             "description": "This person's redemption limit was exceeded (with `Retry-After`)."
           },
           "503": {
-            "description": "Verification unavailable: no ring-root snapshot yet (chain unreachable since boot), the bounded waiter queue is full, or all verification slots remained busy for the bounded wait. Also returned when the proof verified but the credential provider could not issue and no cached credential was usable, which only the Cloudflare provider can do. Saturation and provider responses include `Retry-After`."
+            "description": "Verification unavailable: no ring-root snapshot yet (chain unreachable since boot), the queue for a verification slot is full, or every slot stayed busy for `TURN_PROOF_MAX_WAIT_MS`. Also returned when the proof verified but the credential provider could not issue and no cached credential was usable, which only the Cloudflare provider can do. Saturation and provider responses include `Retry-After`."
           }
         }
       }

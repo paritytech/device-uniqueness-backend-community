@@ -10,6 +10,19 @@ Pre-1.0, a breaking change bumps the **minor**. Pin an exact `vX.Y.Z`.
 
 ### Changed
 
+- **turn: proof requests queue through a burst instead of failing at once.**
+  A `POST /api/v1/turn/issue-with-proof` that finds every verification slot
+  busy now queues for up to `TURN_PROOF_MAX_WAIT_MS` (default 3000) behind at
+  most `TURN_PROOF_MAX_WAITERS` others (default 1024), instead of 50 ms behind
+  64. When players refresh credentials together before a game, the queue
+  absorbs the burst rather than answering 503. The 503 body and
+  `Retry-After: 1` are unchanged. New metrics: `dub_turn_proof_busy_total{reason}`,
+  `dub_turn_proof_wait_seconds` and `dub_turn_proof_verify_seconds`; saturation
+  also logs one throttled `warn`. Two new examples size the route:
+  `verify_throughput` measures verification cost, and `proof_load` fires many
+  players at `issue-with-proof` with the app's retry policy — see "TURN proof
+  issuance capacity" in `docs/operations.md`.
+
 - **invite-tickets: Game invitation tickets are retired** (`testnet` builds),
   following paritytech/individuality-community#284. That change removed
   `Game.set_invite_ticket` and `sign_up_with_invite`, so joining a game takes
