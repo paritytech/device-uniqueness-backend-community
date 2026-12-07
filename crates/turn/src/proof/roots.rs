@@ -22,6 +22,15 @@ pub const CONTRACT: Contract = Contract {
         Requirement::One(Item::storage("Members", "CurrentRingIndex", 1)),
         Requirement::One(Item::storage("Members", "Root", 2)),
         Requirement::One(Item::storage("Members", "OldRoots", 3)),
+        Requirement::Check {
+            name: "generated API",
+            check: |metadata| {
+                chain_types::contract::generated_storage(
+                    metadata,
+                    &people::storage().members().collections(),
+                )
+            },
+        },
     ],
 };
 

@@ -223,8 +223,12 @@ Operational invariants an agent must respect when touching the code.
   constant, event or runtime API method. Where runtimes differ, a requirement lists the shapes the
   code knows (`Resources::UsernameOwnerOf` and the reservation queue, or `Resources::Consumers`;
   the gateway limits in storage, or as constants), and code-defined checks cover what names alone
-  do not: `attest`'s consumer registration (`AttestShape`) and the transaction extensions a signing
-  role must encode. A role checks only the contracts for what it does (the api's People contract
+  do not: `attest`'s consumer registration (`AttestShape`), the transaction extensions a signing
+  role must encode, and every item a role still reads or calls through the generated API, which
+  subxt refuses unless the live runtime declares it exactly as the vendored metadata does
+  (`generated_call` / `generated_storage` / `generated_constant`). A call that takes a
+  `RuntimeCall`, like the invite pool's `force_batch` and `proxy`, covers every call of the runtime,
+  so almost any runtime upgrade fails that check until the role is rebuilt against new metadata. A role checks only the contracts for what it does (the api's People contract
   grows with `QUEUE_ENABLED`, the writer's Asset Hub one with `DOTNS_SETTLE_ENABLED`, the invite
   pool's with `POOL_DIMS`) and refuses the runtime naming **every** item that failed. The contracts
   live beside the code that uses them: `device_attestation::chain::contract`,

@@ -18,6 +18,11 @@ Pre-1.0, a breaking change bumps the **minor**. Pin an exact `vX.Y.Z`.
   - Where runtimes differ, the known shapes are accepted: People's device-name
     items or `Resources::Consumers`; the gateway limits in storage or as
     constants.
+  - Items still read or called through the generated API must also be declared
+    as in the vendored metadata, types included, or subxt refuses them. The
+    invite pool's `force_batch` and `proxy` take a `RuntimeCall`, so almost any
+    People upgrade now stops the pool at connect instead of failing every
+    refill.
   - The check grows with what is enabled: `QUEUE_ENABLED`,
     `DOTNS_SETTLE_ENABLED`, `POOL_DIMS`.
   - The writer's dotNS lane parks on a failed check instead of stopping, and
