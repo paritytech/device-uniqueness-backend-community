@@ -121,10 +121,10 @@ pub struct VerifyParams<'a> {
     pub challenge: &'a [u8],
     /// Allow-listed Android package names.
     pub package_names: &'a [String],
-    /// SHA-256 digest of the Play Store signing certificate.
-    pub playstore_digest: &'a [u8; 32],
-    /// SHA-256 digest of the website/vanilla-APK signing certificate.
-    pub website_digest: &'a [u8; 32],
+    /// SHA-256 digests of the Play App Signing certificates.
+    pub playstore_digests: &'a [[u8; 32]],
+    /// SHA-256 digests of the website/vanilla-APK signing certificates.
+    pub website_digests: &'a [[u8; 32]],
     /// Trusted root certificates (DER); production passes [`google_roots_der`].
     pub trusted_roots_der: &'a [Vec<u8>],
     /// Trusted `SelfSigned` verified-boot key fingerprints (lowercase hex).
@@ -290,20 +290,33 @@ fn check_policy(
         }
     }
 
-    let [signing_digest] = description.signing_digests.as_slice() else {
-        return Err(KeyAttestError::SigningDigest(format!(
-            "expected one attested digest, got {}",
-            description.signing_digests.len()
-        )));
+    // Keystore can attest more than one digest: every signer of a multi-signer
+    // APK, or the certificates of a key-rotation lineage. Each one listed had to
+    // sign the APK or the rotation, so one configured digest among them is
+    // enough to show the app is ours.
+    if description.signing_digests.is_empty() {
+        return Err(KeyAttestError::SigningDigest(
+            "no attested digest".to_string(),
+        ));
+    }
+    let configured = |attested: &Vec<u8>| {
+        params
+            .playstore_digests
+            .iter()
+            .chain(params.website_digests)
+            .any(|d| d == attested.as_slice())
     };
-    if signing_digest.as_slice() == params.playstore_digest
-        || signing_digest.as_slice() == params.website_digest
-    {
+    if description.signing_digests.iter().any(configured) {
         Ok(())
     } else {
+        let attested: Vec<String> = description
+            .signing_digests
+            .iter()
+            .map(hex::encode)
+            .collect();
         Err(KeyAttestError::SigningDigest(format!(
-            "unknown digest {}",
-            hex::encode(signing_digest)
+            "unknown digests {}",
+            attested.join(",")
         )))
     }
 }
@@ -431,8 +444,8 @@ mod tests {
             VerifyParams {
                 challenge: &fixture.challenge,
                 package_names: &fixture.packages,
-                playstore_digest: &self.playstore,
-                website_digest: &self.website,
+                playstore_digests: std::slice::from_ref(&self.playstore),
+                website_digests: std::slice::from_ref(&self.website),
                 trusted_roots_der: &self.roots,
                 trusted_verified_boot_keys: GRAPHENEOS_VERIFIED_BOOT_KEYS,
                 revoked_serials: &self.revoked,
@@ -465,6 +478,28 @@ mod tests {
         input.playstore = digest(DEBUG_NIGHTLY_DIGEST);
         input.website = digest(PLAY_STORE_DIGEST);
         verify_chain(&fixture.chain, &input.params(&fixture)).expect("valid chain");
+    }
+
+    #[test]
+    fn any_configured_digest_in_either_list_is_accepted() {
+        // The Pixel capture attests DEBUG_NIGHTLY_DIGEST. It passes when it is
+        // one of several Play digests, or one of several website digests.
+        let fixture = google_pixel();
+        let input = ParamsInput::new();
+        let attested = digest(DEBUG_NIGHTLY_DIGEST);
+        let other = [0x66u8; 32];
+        let lists: [[[u8; 32]; 2]; 2] = [[other, attested], [attested, other]];
+        for list in &lists {
+            let mut params = input.params(&fixture);
+            params.playstore_digests = list;
+            params.website_digests = std::slice::from_ref(&other);
+            verify_chain(&fixture.chain, &params).expect("attested digest is a Play digest");
+
+            let mut params = input.params(&fixture);
+            params.playstore_digests = std::slice::from_ref(&other);
+            params.website_digests = list;
+            verify_chain(&fixture.chain, &params).expect("attested digest is a website digest");
+        }
     }
 
     #[test]
@@ -626,8 +661,8 @@ mod tests {
         let params = VerifyParams {
             challenge: &challenge,
             package_names: &packages,
-            playstore_digest: &input.playstore,
-            website_digest: &input.website,
+            playstore_digests: std::slice::from_ref(&input.playstore),
+            website_digests: std::slice::from_ref(&input.website),
             trusted_roots_der: &input.roots,
             trusted_verified_boot_keys: &[],
             revoked_serials: &input.revoked,
@@ -643,19 +678,21 @@ mod tests {
         assert!(matches!(
             check_policy(&no_digest, &params),
             Err(KeyAttestError::SigningDigest(ref reason))
-                if reason == "expected one attested digest, got 0"
+                if reason == "no attested digest"
         ));
-        let mut mixed_known = make(1, 1, true, 0);
-        mixed_known.signing_digests.push(input.website.to_vec());
+        // A rotation lineage attests the previous and the new certificate.
+        let mut lineage = make(1, 1, true, 0);
+        lineage.signing_digests.insert(0, vec![0x77; 32]);
+        assert!(matches!(check_policy(&lineage, &params), Ok(())));
+        let mut both_known = make(1, 1, true, 0);
+        both_known.signing_digests.push(input.website.to_vec());
+        assert!(matches!(check_policy(&both_known, &params), Ok(())));
+        let mut none_known = make(1, 1, true, 0);
+        none_known.signing_digests = vec![vec![0x77; 32], vec![0x88; 32]];
         assert!(matches!(
-            check_policy(&mixed_known, &params),
-            Err(KeyAttestError::SigningDigest(_))
-        ));
-        let mut mixed_unknown = make(1, 1, true, 0);
-        mixed_unknown.signing_digests.push(vec![0x77; 32]);
-        assert!(matches!(
-            check_policy(&mixed_unknown, &params),
-            Err(KeyAttestError::SigningDigest(_))
+            check_policy(&none_known, &params),
+            Err(KeyAttestError::SigningDigest(ref reason))
+                if *reason == format!("unknown digests {},{}", hex::encode([0x77u8; 32]), hex::encode([0x88u8; 32]))
         ));
         assert!(matches!(
             check_policy(&make(0, 1, true, 0), &params),
@@ -705,8 +742,8 @@ mod tests {
         let params = VerifyParams {
             challenge: &challenge,
             package_names: &packages,
-            playstore_digest: &input.playstore,
-            website_digest: &input.website,
+            playstore_digests: std::slice::from_ref(&input.playstore),
+            website_digests: std::slice::from_ref(&input.website),
             trusted_roots_der: &input.roots,
             // Even an explicitly trusted SelfSigned entry must not resurrect a
             // denylisted key: the denylist wins over the allowlist.

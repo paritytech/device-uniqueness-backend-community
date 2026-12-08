@@ -115,8 +115,8 @@ fn params<'a>(keys: &'a TestKeys, mode: PlayIntegrityMode) -> VerifyParams<'a> {
             expected_nonce: &EXPECTED_NONCE,
             mode,
             package_names: &[],
-            playstore_digest: &PLAYSTORE_DIGEST,
-            website_digest: &WEBSITE_DIGEST,
+            playstore_digests: std::slice::from_ref(&PLAYSTORE_DIGEST),
+            website_digests: std::slice::from_ref(&WEBSITE_DIGEST),
         },
     }
 }
@@ -155,6 +155,35 @@ fn strict_green_path_classifies_the_store_channel() {
     )
     .expect("valid token");
     assert!(!from_store);
+}
+
+#[test]
+fn every_configured_play_digest_is_the_store_channel() {
+    // After a Play App Signing key upgrade, Android 17+ reports the new
+    // certificate and older versions the previous one: both must pass, and
+    // both must count as the store channel.
+    const UPGRADED_DIGEST: [u8; 32] = [0x44; 32];
+    let keys = TestKeys::new();
+    let packages = allow_listed();
+    let playstore = [PLAYSTORE_DIGEST, UPGRADED_DIGEST];
+    let mut params = params_with_packages(&keys, PlayIntegrityMode::Strict, &packages);
+    params.policy.playstore_digests = &playstore;
+
+    for digest in playstore {
+        let token = keys.mint(&payload(&digest));
+        assert!(verify_token(&token, &params).expect("valid token"));
+    }
+
+    let website = keys.mint(&payload(&WEBSITE_DIGEST));
+    assert!(!verify_token(&website, &params).expect("valid token"));
+
+    let unknown = keys.mint(&payload(&[0x55; 32]));
+    match verify_token(&unknown, &params) {
+        Err(PlayIntegrityError::Rejected(codes)) => {
+            assert!(codes.contains(&"APK_FINGERPRINT_MISMATCH"), "{codes:?}");
+        }
+        other => panic!("expected a fingerprint rejection, got {other:?}"),
+    }
 }
 
 #[test]
