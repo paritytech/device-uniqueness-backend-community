@@ -1,0 +1,63 @@
+# Checks every role's chain contract against the live runtimes of each
+# reference deployment, nightly and on demand.
+#
+# The binary reads every chain by name, and each role checks at connect that
+# the runtime has what it uses. That check only runs when a role starts, so a
+# runtime upgrade that breaks one would otherwise first show as a role refusing
+# to start, or a dotNS lane parking, after the upgrade is live. This job asks
+# the same question of every role every night, before anyone deploys.
+#
+# A failure names the deployment, the role, the chain with its `spec_name` and
+# `spec_version`, and each item that is missing or changed shape. The run's
+# summary has the per-role table.
+name: Chain contract
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chain-contract
+  cancel-in-progress: false
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  contract:
+    name: ${{ matrix.deployment }}
+    strategy:
+      # One unreachable endpoint must not hide another deployment's result.
+      fail-fast: false
+      matrix:
+        include:
+          - deployment: paseo-next-v2
+            people: wss://paseo-people-next-system-rpc.polkadot.io
+            asset_hub: wss://paseo-asset-hub-next-rpc.polkadot.io
+            skip: ''
+          - deployment: previewnet
+            people: wss://previewnet.substrate.dev/people
+            asset_hub: wss://previewnet.substrate.dev/asset-hub
+            skip: ''
+          # Its People runtime has no ProofOfInk, so it runs no invite-tickets.
+          - deployment: polkadot-test
+            people: wss://polkadot-test.substrate.dev/people
+            asset_hub: wss://polkadot-test.substrate.dev/asset-hub
+            skip: invite-tickets-api,invite-tickets-pool
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - name: every role against ${{ matrix.deployment }}
+        env:
+          CHAIN_CONTRACT_DEPLOYMENT: ${{ matrix.deployment }}
+          PEOPLE_RPC_URL: ${{ matrix.people }}
+          ASSET_HUB_RPC_URL: ${{ matrix.asset_hub }}
+          CHAIN_CONTRACT_SKIP_ROLES: ${{ matrix.skip }}
+        run: cargo test -p dub --test chain_contract_live -- --ignored --nocapture

@@ -237,11 +237,14 @@ Operational invariants an agent must respect when touching the code.
   grows with `QUEUE_ENABLED`, the writer's Asset Hub one with `DOTNS_SETTLE_ENABLED`, the invite
   pool's with `POOL_DIMS`) and refuses the runtime naming **every** item that failed. The contracts
   live beside the code that uses them: `device_attestation::chain::contract`,
-  `username_indexer::gateway::CONTRACT`, `turn::proof::roots::CONTRACT` and
-  `invite_tickets::chain::contracts`. A change that reads or calls something new adds it there in
-  the same change; each contract has a test that the recorded runtimes in `chain-fixtures` it
-  supports meet it (every one for device-attestation, username-indexer and turn; the invite
-  runtime for invite-tickets, whose test also asserts the `people-polkadot` ones refuse it). Which shape is
+  `username_indexer::ASSET_HUB_CONTRACT`, `turn::proof::roots::CONTRACT` and
+  `invite_tickets::chain::contracts`, and `dub::chain_contracts` gathers them per role. A change
+  that reads or calls something new adds it there in the same change; each contract has a test
+  that the recorded runtimes in `chain-fixtures` it supports meet it (every one for
+  device-attestation, username-indexer and turn; the invite runtime for invite-tickets, whose test
+  also asserts the `people-polkadot` ones refuse it), and the nightly `chain-contract`
+  workflow checks every role against the live chains of each reference deployment, so a runtime
+  upgrade that breaks one is caught before a role is restarted against it. Which shape is
   live is still read where it is used, per block, because a runtime can upgrade while a role runs.
   Where a role does not stop on a chain problem, the check follows the same rule: the writer's
   dotNS lane checks at each dial and parks, and turn's root refresher checks at each reconnect and

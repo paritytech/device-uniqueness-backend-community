@@ -43,6 +43,13 @@ test-live-chain:
 test-live-providers:
     scripts/run_live_suites.sh providers cargo test
 
+# Every role's chain contract against the chains PEOPLE_RPC_URL and
+# ASSET_HUB_RPC_URL name (what the nightly `chain-contract` workflow runs per
+# deployment). CHAIN_CONTRACT_SKIP_ROLES=invite-tickets-api,invite-tickets-pool
+# where People has no ProofOfInk.
+chain-contract:
+    cargo test -p dub --test chain_contract_live -- --ignored --nocapture
+
 # Line coverage of the offline suite only (what `just check` runs). Needs
 # cargo-llvm-cov (prebuilt releases: https://github.com/taiki-e/cargo-llvm-cov/releases)
 # plus `rustup component add llvm-tools`.

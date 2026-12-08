@@ -87,6 +87,7 @@ Each service's boundary, persistence, endpoints, and data-flow invariants are in
 - `just check` — the fast offline gate: fmt `--check` + `clippy -D warnings` + `cargo test --workspace`.
 - `just test-live-db` (also `just test-live`) — the deterministic Postgres gate: 13 suites / 55 ignored tests against a per-run isolated Compose project. CI runs it after `just check`; run both before declaring done.
 - `just test-live-chain` — optional Postgres + live People Chain suites; external RPC availability keeps it outside the merge/release gate.
+- `just chain-contract` — every role's chain contract (`dub::chain_contracts`) against the chains `PEOPLE_RPC_URL` / `ASSET_HUB_RPC_URL` name, without starting a role; `CHAIN_CONTRACT_SKIP_ROLES` drops roles the deployment does not run. The nightly `chain-contract` workflow runs it per reference deployment (paseo-next-v2, previewnet, polkadot-test); also outside the merge gate. A new role goes into `dub::chain_contracts::every_role()` or `CHAIN_FREE_ROLES` — a test fails until it does.
 - `just test-live-providers` — optional credentialed APNs/FCM smokes; runs only the providers configured in the environment and fails if neither is configured.
 - `just coverage-db` — canonical deterministic coverage (offline + Postgres). `just coverage-full` additionally merges the optional live-chain suites.
 - `just run` / `just run-writer` / `just run-notify` — run a role locally (`cargo run -p dub -- --role <name>`).
@@ -128,8 +129,9 @@ Each service's boundary, persistence, endpoints, and data-flow invariants are in
   (one preset per reference deployment, paseo-next-v2 and polkadot-test) to it only when it is
   pullable and otherwise ships bundles that build from source. **Record the runtimes the release
   was tested against in that changelog section** — the People and Asset Hub `spec_name` /
-  `spec_version` of each `chain-fixtures` recording (`People::ALL`, `AssetHub::ALL`) — because the
-  notes are generated from that section, so this is the only place they are written.
+  `spec_version` per deployment from the last green `chain-contract` run (its summary lists
+  them; dispatch it on the release commit if the last run is stale) — because the notes are
+  generated from that section, so this is the only place they are written.
 - `just dev-secrets` — write a fresh JWT seed + public key (and a `TURN_SECRET` under `coturn`) into `.env`, creating it from `.env.example` if missing; also replaces values an older `.env.example` published. `--force` rotates.
 - Local stack: `docker network create dub-edge` once, `just dev-secrets`, then `docker compose up`
   (Postgres + `device-attestation-api` + `device-attestation-chain-writer` + `username-indexer` + its own Postgres).

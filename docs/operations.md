@@ -418,6 +418,23 @@ needs. Two roles do not stop: the writer's dotNS lane runs the check at each
 dial and parks with the reason, and `turn-api`'s root refresher runs it at each
 reconnect and serves no roots until it passes.
 
+To check a chain before deploying to it, run every role's check against it at
+once, without starting any role:
+
+```bash
+PEOPLE_RPC_URL=wss://… ASSET_HUB_RPC_URL=wss://… just chain-contract
+# where People has no ProofOfInk:
+CHAIN_CONTRACT_SKIP_ROLES=invite-tickets-api,invite-tickets-pool PEOPLE_RPC_URL=… ASSET_HUB_RPC_URL=… just chain-contract
+```
+
+It prints each role's result and the runtimes' `spec_name` / `spec_version`,
+and fails listing each item a role relies on that is missing or changed shape.
+The nightly `chain-contract` workflow runs it against paseo-next-v2, previewnet
+and polkadot-test, so a runtime upgrade that would stop a role shows there
+first. A red run there means: a role restarted against that chain will refuse
+to start (or, for the dotNS lane and `turn-api`'s roots, park) until a release
+supports the new runtime.
+
 ## Choosing a topology
 
 The backend deploys in one of two shapes. They serve an **identical** public API;
