@@ -60,5 +60,8 @@ secrecy = "0.10"
 # notifications, so this adds nothing to the dependency tree.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
 [lints]
 workspace = true

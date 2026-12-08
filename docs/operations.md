@@ -50,7 +50,8 @@ it and a "simplification" here is a real downgrade:
 
 > The `invite-tickets` services exist only on a `testnet` build — see
 > [Choosing a network](#choosing-a-network). On `polkadot`, ignore every mention
-> of them here; that image has no such roles.
+> of them here; that image has no such roles, and `all-in-one` serves no claims
+> unless `INVITE_TICKETS_DATABASE_URL` is set.
 - `turn-api` additionally holds whichever credential secret its `TURN_PROVIDER`
   selects — `TURN_API_TOKEN` (Cloudflare) or `TURN_SECRET` (a coturn relay) —
   and never both. No other service sees either. `TURN_KEY_ID` and the other
@@ -463,6 +464,15 @@ space that serves the unauthenticated public
 Moving between them is a **full redeploy, not a scale operation** — different
 workloads, different secret distribution, a different ingress target. The
 databases and chain accounts are unchanged; both shapes run the same code.
+
+In the small topology **invite-tickets is opt-in**: `all-in-one` mounts it only
+when `INVITE_TICKETS_DATABASE_URL` is set, and then reads the rest of its config
+(`PEOPLE_NETWORK`, `INVITE_TICKETS_RATE_LIMIT[_WINDOW_SECS]`) as
+`invite-tickets-api` does. The `starting all-in-one` log line says which with
+`invite_tickets=true|false`. Unset, the process skips that database and its
+migrations, leaves `invite-tickets-api` out of `/readyz`, and answers the claim
+path with the JSON 404. Leave it unset on `polkadot`, where no
+`invite-tickets-pool` can run, so nothing would ever fill the pool.
 
 ## Kubernetes (Helm)
 

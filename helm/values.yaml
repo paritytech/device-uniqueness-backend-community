@@ -160,19 +160,20 @@ workloads:
     globalEnv: [BIND_ADDR, PEOPLE_RPC_URL, ASSET_HUB_RPC_URL, PEOPLE_SS58_PREFIX, PEOPLE_NETWORK, QUEUE_ENABLED, ATTESTER_ACCOUNT, JWT_ED25519_PUBLIC_KEY, JWT_JWKS_JSON, METRICS_ENABLED, METRICS_ADDR, RUST_LOG, LOG_FORMAT]
     # THE UNION, enumerated by hand rather than computed from the five services.
     # The list growing must be a visible diff in review — that is the whole
-    # control. On a `polkadot` build there is no invite-tickets surface: override
-    # this list without INVITE_TICKETS_DATABASE_URL in that environment's file.
+    # control.
     secretKeys:
       - DEVICE_ATTESTATION_DATABASE_URL   # device attestation: full read/write
       - INDEXER_DATABASE_URL              # the username projection
-      - INVITE_TICKETS_DATABASE_URL
       - JWT_ED25519_SECRET                # mint an access token for ANY subject
       - POC_HMAC_SECRET                   # forge proof-of-compute solutions
     # The TURN credential secret is in the union too, but optional: exactly one
     # of the two applies to the selected TURN_PROVIDER, and holding both is
     # refused at boot. The attestation verification material and the push
-    # credentials are optional on the same terms: absent = not configured.
+    # credentials are optional on the same terms: absent = not configured. So is
+    # the ticket pool's database: set, all-in-one mounts invite-tickets; absent,
+    # the claim path answers the catch-all 404.
     optionalSecretKeys:
+      - INVITE_TICKETS_DATABASE_URL       # the ticket pool, private keys included
       - TURN_SECRET                       # coturn: mint relay credentials
       - TURN_API_TOKEN                    # cloudflare: mint on the org's account
       - DEVICE_CHECK_PRIVATE_KEY

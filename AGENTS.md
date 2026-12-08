@@ -52,8 +52,9 @@ Thirteen crates today (plans may add more independently-deployable service crate
   `docs/operations.md` "Choosing a topology" the operator view.
 - `chain-types` — generated People Chain type surface (subxt codegen), from the vendored
   `metadata/metadata.<network>.scale` that `DUB_NETWORK` selects. Its `build.rs` is **the** network
-  switch: `invite-tickets`, `dub` and `apidoc-gen` name it as their own `build =` script, and it
-  emits `cfg(dub_network = "…")` plus `cfg(invite_tickets)` (`testnet`, not `polkadot`). Two values,
+  switch: `dub` and `apidoc-gen` name it as their own `build =` script, and it
+  emits `cfg(dub_network = "…")` plus `cfg(invite_tickets)` (`testnet`, not `polkadot`), which
+  gates the invite-tickets roles. The `invite-tickets` library builds on every network. Two values,
   because two People runtimes — `testnet` is `next-people-paseo` (paseo-next-v2 and previewnet run it
   at different versions; the vendored blob is previewnet's 3006000), `polkadot` is `people-polkadot`
   (polkadot-test). Gate
@@ -68,7 +69,7 @@ Thirteen crates today (plans may add more independently-deployable service crate
 - `http-common` — shared axum primitives: the one JSON error envelope every service renders (`{error}`, plus a `fields` array of `{field, message}` on per-field validation failures), the JWT extractor, rate limiter, health, middleware stack, and fail-fast env helpers; consumed by invite-tickets. Also holds the two things **every** process installs: the metrics exporter (`metrics::spawn`) and the log subscriber (`telemetry::init`).
 - `device-attestation` — the device attestation service (lib + the `voucher-mint` CLI; roles `device-attestation-api`, `device-attestation-chain-writer`, and the `registration-queue` advancer — with `QUEUE_ENABLED` on, its promotion is the only queue exit: down, claims park as `QUEUED` and the writer raises a stranded-queue warning).
 - `username-indexer` — username indexer + search service.
-- `invite-tickets` — synchronous invitation-credential claim service, the route the shipping apps call (lib; roles `invite-tickets-api` and `invite-tickets-pool`).
+- `invite-tickets` — synchronous invitation-credential claim service, the route the shipping apps call (lib; roles `invite-tickets-api` and `invite-tickets-pool`). `all-in-one` mounts it only when `INVITE_TICKETS_DATABASE_URL` is set.
 - `turn` — stateless TURN credential issuer over a selectable provider (`TURN_PROVIDER`): **Cloudflare Realtime TURN** (default — one credential fetched per request, last good response cached for the duration of an outage) or a self-hosted **coturn** relay (credential computed locally from a shared HMAC secret). Only the selected provider's env vars are read, and setting `TURN_SECRET` while the provider is `cloudflare` is refused at boot. Lib; role `turn-api`. No DB; when proof issuance is enabled, each environment's process maintains a read-only root cache from its own People Chain.
 - `notifications` — thin `/api/v1/notify` relay (verify-only Ed25519 JWT, stateless, DB-free, per-subject rate limited; role `notify-relay`) with optional iOS APNs + Android FCM providers.
 - `apidoc-gen` — dev-only tool (not deployed) that renders the committed API reference from the service crates' `#[utoipa::path]` annotations. Run via `just openapi`.

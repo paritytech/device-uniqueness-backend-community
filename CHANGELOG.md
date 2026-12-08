@@ -85,6 +85,15 @@ polkadot-test. Without it the indexer refuses to boot.
   refuses a People runtime whose quota, balance or ticket batch the pool would
   fail to read or encode.
 
+- **`all-in-one` mounts invite-tickets only when `INVITE_TICKETS_DATABASE_URL`
+  is set**, on any build. Unset, it opens no ticket database, leaves
+  `invite-tickets-api` out of `/readyz`, and answers the claim path with the
+  JSON 404. Before, a `testnet` build required it and a `polkadot` build never
+  mounted the surface. A small-topology deployment that serves claims keeps
+  working unchanged. The Helm chart lists the variable among `all-in-one`'s
+  optional secrets, so a `polkadot` values file no longer overrides
+  `secretKeys` to drop it.
+
 - **`username-indexer` takes the People SS58 prefix from `PEOPLE_SS58_PREFIX`
   instead of the vendored People metadata.** It is required, with no default,
   and must be below 16384. Accounts still render with the People prefix, as

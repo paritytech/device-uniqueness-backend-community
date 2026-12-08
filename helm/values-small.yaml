@@ -70,8 +70,9 @@ workloads:
     enabled: false
 
   # The workers are unchanged — they belong to BOTH topologies. On a `polkadot`
-  # build also disable invite-tickets-pool, and drop INVITE_TICKETS_DATABASE_URL
-  # from all-in-one's secretKeys and from `secrets` below.
+  # build also disable invite-tickets-pool, and drop all-in-one's
+  # INVITE_TICKETS_DATABASE_URL from `secrets` below: without it, all-in-one
+  # does not mount invite-tickets.
 
 # The merged process file-serves the committed API reference itself (the same
 # artifact, from GATEWAY_DOCS_ROOT), so the static docs workload is not needed.

@@ -164,7 +164,7 @@ In `all-in-one`, a single process holds, simultaneously:
 |---|---|
 | `JWT_ED25519_SECRET` | mint an access token for **any** subject |
 | `POC_HMAC_SECRET` | forge proof-of-compute solutions, defeating the anti-scraping gate |
-| three `*_DATABASE_URL`s | full read/write on device attestation, the username projection, and the ticket pool |
+| two or three `*_DATABASE_URL`s | full read/write on device attestation and the username projection, and on the ticket pool when invite-tickets is mounted |
 | `TURN_API_TOKEN` or `TURN_SECRET` | mint TURN credentials — on the org's Cloudflare account, billed to it, or against the operator's own relay |
 
 and it reaches them from the same address space that serves `GET /api/v1/usernames/search` — an
@@ -180,7 +180,8 @@ Secondary consequences, all of which follow from one process rather than five:
 - **Blast radius.** Five surfaces share one Tokio runtime, one `standard_layers` timeout, and three
   connection-pool budgets. `standard_layers` has a timeout but no bulkhead, so a saturated search
   path and the auth handshake compete for the same resources.
-- **Boot coupling.** Three migration sets run against three databases before anything serves, and
+- **Boot coupling.** A migration set runs against each database (three with invite-tickets mounted,
+  two without) before anything serves, and
   `device-attestation-api`'s blocking People Chain connect gates the whole API — so with no reachable RPC
   there is no TURN, no notifications and no ticket claims either, where today there would be.
 - **Deploy coupling.** Every deploy of any surface restarts all of them.
@@ -196,6 +197,10 @@ Secondary consequences, all of which follow from one process rather than five:
 - **The union is written out by hand.** Whatever mechanism a deployment uses to grant `all-in-one`
   its secrets should enumerate them rather than compute them, so the list growing is a visible diff
   in review.
+- **invite-tickets is opt-in.** `all-in-one` mounts it only when `INVITE_TICKETS_DATABASE_URL` is
+  set. Unset, the process never holds the ticket pool's credential, its `/readyz` leaves
+  `invite-tickets-api` out, and the claim path answers the catch-all JSON 404, as the edge does for an
+  environment with no `invite-tickets-api`.
 - **Nothing is relaxed for the standard topology.** Every per-service boundary assertion still
   holds; the small topology adds rules rather than loosening any.
 
@@ -565,9 +570,10 @@ Operational invariants an agent must respect when touching the code.
 - **The target runtime is a build input.** `DUB_NETWORK` (`testnet` — the default, paseo-next-v2 —
   or `polkadot`) is read by
   `crates/chain-types/build.rs`, which every crate that compiles differently per network shares. It
-  picks the vendored blob the People types are generated from, and it decides whether invite-tickets
-  exists: the `polkadot` runtime has no
-  `ProofOfInk`, so there the crate compiles to nothing and `dub` has no invite-tickets roles. The
+  picks the vendored blob the People types are generated from, and it decides whether `dub` has the
+  invite-tickets roles: the `polkadot` runtime has no `ProofOfInk`, so there it does not. The
+  invite-tickets library itself builds on every network, and `all-in-one` mounts it at runtime,
+  only when `INVITE_TICKETS_DATABASE_URL` is set. The
   signing path, the transaction-extension tuples and the edge route table are the same on every
   network (the tuples are the union of every known runtime's extensions).
 - **`chain-types` holds what the services share about the chains; `chain-client` connects and

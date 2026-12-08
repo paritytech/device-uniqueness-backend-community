@@ -27,8 +27,9 @@ const DEFAULT_DOCS_ROOT: &str = "/srv/docs";
 struct Health {
     attestation: (sqlx::PgPool, device_attestation::PeopleChain, AssetHub),
     indexer: (sqlx::PgPool, username_indexer::AssetHubChain),
-    #[cfg(invite_tickets)]
-    invite_tickets: invite_tickets::AppState,
+    /// `None` when `INVITE_TICKETS_DATABASE_URL` is unset: the surface is not
+    /// mounted, so it has nothing to report.
+    invite_tickets: Option<invite_tickets::AppState>,
     turn: turn::AppState,
     notifications: notifications::AppState,
 }
@@ -45,8 +46,11 @@ pub async fn run() -> anyhow::Result<()> {
     let attestation_config =
         device_attestation::Config::from_env().context("device-attestation-api config")?;
     let indexer_config = username_indexer::Config::from_env().context("username-indexer config")?;
-    #[cfg(invite_tickets)]
-    let invite_config = invite_tickets::Config::from_env().context("invite-tickets-api config")?;
+    let invite_config = if invite_tickets_enabled() {
+        Some(invite_tickets::Config::from_env().context("invite-tickets-api config")?)
+    } else {
+        None
+    };
     let turn_config = turn::Config::from_env().context("turn-api config")?;
     let notify_config = notifications::Config::from_env().context("notify-relay config")?;
 
@@ -54,6 +58,7 @@ pub async fn run() -> anyhow::Result<()> {
     tracing::info!(
         bind = %bind_addr,
         network = env!("DUB_NETWORK"),
+        invite_tickets = invite_config.is_some(),
         "starting all-in-one: every surface, one port"
     );
 
@@ -64,8 +69,10 @@ pub async fn run() -> anyhow::Result<()> {
     let attestation_pool =
         device_attestation::db::connect(attestation_config.database_url.expose_secret()).await?;
     let indexer_pool = username_indexer::db::connect(&indexer_config.database_url).await?;
-    #[cfg(invite_tickets)]
-    let invite_pool = invite_tickets::db::connect(&invite_config.database_url).await?;
+    let invite_pool = match &invite_config {
+        Some(config) => Some(invite_tickets::db::connect(&config.database_url).await?),
+        None => None,
+    };
 
     let attestation_chain = device_attestation::PeopleChain::connect(
         &attestation_config.people_rpc_url,
@@ -107,15 +114,15 @@ pub async fn run() -> anyhow::Result<()> {
     )
     .await?;
 
-    #[cfg(invite_tickets)]
-    let invite_state = invite_tickets::AppState::new(invite_pool, invite_config);
+    let invite_state = invite_pool
+        .zip(invite_config)
+        .map(|(pool, config)| invite_tickets::AppState::new(pool, config));
     let turn_state = turn::AppState::start(turn_config);
     let notify_state = crate::roles::notify_relay::build_state(notify_config)?;
 
     let health = Health {
         attestation: (attestation_pool, attestation_chain, attestation_asset_hub),
         indexer: (indexer_pool, indexer_chain),
-        #[cfg(invite_tickets)]
         invite_tickets: invite_state.clone(),
         turn: turn_state.clone(),
         notifications: notify_state.clone(),
@@ -124,8 +131,7 @@ pub async fn run() -> anyhow::Result<()> {
     let app = routes::merge(Surfaces {
         attestation: device_attestation::http::router(attestation_state),
         indexer: username_indexer::http::router(indexer_state),
-        #[cfg(invite_tickets)]
-        invite_tickets: invite_tickets::http::router(invite_state),
+        invite_tickets: invite_state.map(invite_tickets::http::router),
         turn: turn::http::router(turn_state),
         notifications: notifications::http::router(notify_state),
     });
@@ -150,6 +156,14 @@ pub async fn run() -> anyhow::Result<()> {
         .await
         .context("server error")?;
     Ok(())
+}
+
+/// Whether this process mounts invite-tickets: the operator opts in by setting
+/// `INVITE_TICKETS_DATABASE_URL`, its one database. Unset or empty, the claim
+/// path answers the catch-all 404, as on a deployment with no
+/// `invite-tickets-api`.
+fn invite_tickets_enabled() -> bool {
+    std::env::var("INVITE_TICKETS_DATABASE_URL").is_ok_and(|url| !url.trim().is_empty())
 }
 
 fn docs_root() -> String {
@@ -186,7 +200,7 @@ async fn readyz(State(health): State<Health>) -> Response {
     let (attestation_pool, attestation_chain, attestation_asset_hub) = &health.attestation;
     let (indexer_pool, indexer_chain) = &health.indexer;
 
-    let results = [
+    let mut results = vec![
         (
             "device-attestation-api",
             device_attestation::http::health::api_probe(
@@ -201,11 +215,6 @@ async fn readyz(State(health): State<Health>) -> Response {
             username_indexer::http::health::probe(indexer_pool.clone(), indexer_chain.clone())
                 .await,
         ),
-        #[cfg(invite_tickets)]
-        (
-            "invite-tickets-api",
-            invite_tickets::http::readiness(health.invite_tickets.clone()).await,
-        ),
         (
             "turn-api",
             turn::http::proof_roots(health.turn.clone()).await,
@@ -215,6 +224,13 @@ async fn readyz(State(health): State<Health>) -> Response {
             notifications::http::readiness(health.notifications.clone()).await,
         ),
     ];
+    // Unmounted, it is neither up nor down: it is left out of the body.
+    if let Some(invite_tickets) = health.invite_tickets.clone() {
+        results.push((
+            "invite-tickets-api",
+            invite_tickets::http::readiness(invite_tickets).await,
+        ));
+    }
 
     let results_len = results.len();
     let mut body = json!({ "status": "ready", "service": "all-in-one" });
