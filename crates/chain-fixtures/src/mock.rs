@@ -7,8 +7,10 @@
 //! [`client`] answers what subxt itself asks for (block hashes, the finalized
 //! head, its header, the runtime version and the metadata) and takes a closure
 //! to add or replace handlers for whatever the test reads. A handler added
-//! there replaces the default of the same name.
+//! there replaces the default of the same name. [`storage`] adds a chain state
+//! to read, keyed as [`storage_key`] builds the keys.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::{json, value::RawValue, Value};
@@ -181,6 +183,61 @@ pub fn header() -> Value {
     })
 }
 
+/// Serves `entries`, storage key to value, as the state at [`BLOCK_HASH`]:
+/// `state_getStorage` for a single read, `state_queryStorageAt` for a batched
+/// one. Any other key is absent.
+#[must_use]
+pub fn storage(
+    builder: MockRpcClientBuilder,
+    entries: impl IntoIterator<Item = (Vec<u8>, Vec<u8>)>,
+) -> MockRpcClientBuilder {
+    let state: Arc<HashMap<String, String>> = Arc::new(
+        entries
+            .into_iter()
+            .map(|(key, value)| (hex_of(&key), hex_of(&value)))
+            .collect(),
+    );
+    let single = Arc::clone(&state);
+    builder
+        .method_handler("state_getStorage", move |params| {
+            let value = param::<String>(&params, 0).and_then(|key| single.get(&key).cloned());
+            async move { Json(value) }
+        })
+        .method_handler("state_queryStorageAt", move |params| {
+            let keys = param::<Vec<String>>(&params, 0).unwrap_or_default();
+            let changes: Vec<(String, Option<String>)> = keys
+                .into_iter()
+                .map(|key| {
+                    let value = state.get(&key).cloned();
+                    (key, value)
+                })
+                .collect();
+            async move { Json(json!([{ "block": format!("{BLOCK_HASH:?}"), "changes": changes }])) }
+        })
+}
+
+/// The storage key of `pallet::entry` at `keys` in `metadata`'s runtime,
+/// built from the metadata's hashers and key types, for [`storage`].
+///
+/// # Panics
+///
+/// When the runtime has no such entry, or `keys` does not encode as its keys:
+/// both are a broken test.
+#[must_use]
+pub fn storage_key<Keys>(metadata: &Metadata, pallet: &str, entry: &str, keys: Keys) -> Vec<u8>
+where
+    Keys: subxt::ext::frame_decode::storage::IntoEncodableValues,
+{
+    subxt::ext::frame_decode::storage::encode_storage_key(
+        pallet,
+        entry,
+        keys,
+        metadata,
+        metadata.types(),
+    )
+    .unwrap_or_else(|error| panic!("{pallet}::{entry}: {error}"))
+}
+
 /// `bytes` as the `0x`-prefixed hex the RPC speaks.
 #[must_use]
 pub fn hex_of(bytes: &[u8]) -> String {
@@ -276,6 +333,47 @@ mod tests {
         let (client, _rpc) =
             unreachable::<subxt::PolkadotConfig>(People::NextPeoplePaseo3006000.bytes()).await;
         assert!(client.at_current_block().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn storage_serves_single_and_batched_reads() {
+        let fixture = People::NextPeoplePaseo3006000;
+        let metadata = fixture.metadata();
+        let present = storage_key(&metadata, "System", "Account", ([1_u8; 32],));
+        let absent = storage_key(&metadata, "System", "Account", ([2_u8; 32],));
+        let (_client, rpc) = client::<subxt::PolkadotConfig>(fixture.bytes(), |builder| {
+            storage(builder, [(present.clone(), vec![7])])
+        })
+        .await;
+        let rpc =
+            subxt_rpcs::LegacyRpcMethods::<subxt::config::RpcConfigFor<subxt::PolkadotConfig>>::new(
+                rpc,
+            );
+
+        let value = rpc
+            .state_get_storage(&present, Some(BLOCK_HASH))
+            .await
+            .unwrap();
+        assert_eq!(value.as_deref(), Some(&[7][..]));
+        assert!(rpc
+            .state_get_storage(&absent, Some(BLOCK_HASH))
+            .await
+            .unwrap()
+            .is_none());
+
+        let [set] = <[_; 1]>::try_from(
+            rpc.state_query_storage_at([present.as_slice(), absent.as_slice()], Some(BLOCK_HASH))
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(set.block, BLOCK_HASH);
+        let values: Vec<Option<Vec<u8>>> = set
+            .changes
+            .into_iter()
+            .map(|(_, value)| value.map(|value| value.0))
+            .collect();
+        assert_eq!(values, [Some(vec![7]), None]);
     }
 
     #[tokio::test]

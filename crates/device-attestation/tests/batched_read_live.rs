@@ -6,8 +6,10 @@ use std::future::Future;
 use std::num::NonZeroUsize;
 use std::time::{Duration, Instant};
 
-use chain_types::{people, PeopleConfig};
+use chain_types::PeopleConfig;
 use device_attestation::chain::PeopleChain;
+use subxt::dynamic::Value;
+use subxt::storage::DynamicAddress;
 
 const DISCRIMINATORS: u8 = 100;
 
@@ -34,10 +36,16 @@ type PeopleBlock = subxt::client::ClientAtBlock<
     subxt::client::OnlineClientAtBlockImpl<PeopleConfig>,
 >;
 
-fn owner_key(
-    username: impl AsRef<[u8]>,
-) -> people::runtime_types::bounded_collections::bounded_vec::BoundedVec<u8> {
-    people::runtime_types::bounded_collections::bounded_vec::BoundedVec(username.as_ref().to_vec())
+fn owner_key(username: impl AsRef<[u8]>) -> Vec<u8> {
+    username.as_ref().to_vec()
+}
+
+fn owner_of() -> DynamicAddress<(Vec<u8>,), Value> {
+    subxt::dynamic::storage("Resources", "UsernameOwnerOf")
+}
+
+fn reservation_queue() -> DynamicAddress<(Vec<u8>,), Value> {
+    subxt::dynamic::storage("Resources", "UsernameReservationQueue")
 }
 
 async fn taken_discriminators_per_key(
@@ -50,10 +58,7 @@ async fn taken_discriminators_per_key(
     let lookups = (0..DISCRIMINATORS).map(move |discriminator| async move {
         let username = format!("{base}.{discriminator:02}");
         let owned = storage
-            .try_fetch(
-                people::storage().resources().username_owner_of(),
-                (owner_key(username),),
-            )
+            .try_fetch(owner_of(), (owner_key(username),))
             .await?
             .is_some();
         anyhow::Ok((discriminator, owned))
@@ -67,14 +72,12 @@ async fn taken_discriminators_per_key(
 }
 
 async fn some_registered_lite_username(at: &PeopleBlock) -> anyhow::Result<Option<(String, u8)>> {
-    let entry = at
-        .storage()
-        .entry(people::storage().resources().username_owner_of())?;
+    let entry = at.storage().entry(owner_of())?;
     let mut entries = entry.iter(()).await?;
 
     while let Some(item) = entries.next().await {
         let (username,) = item?.key()?.decode()?;
-        let username = String::from_utf8(username.0)?;
+        let username = String::from_utf8(username)?;
         let Some((base, suffix)) = username.rsplit_once('.') else {
             continue;
         };
@@ -192,10 +195,7 @@ async fn base_state_reads_the_reservation_leg_from_the_same_batch() {
 
         let full_name_owned = at
             .storage()
-            .try_fetch(
-                people::storage().resources().username_owner_of(),
-                (owner_key(&base),),
-            )
+            .try_fetch(owner_of(), (owner_key(&base),))
             .await
             .expect("per-key bare-name read")
             .is_some();
@@ -206,13 +206,16 @@ async fn base_state_reads_the_reservation_leg_from_the_same_batch() {
 
         let queue_len = at
             .storage()
-            .try_fetch(
-                people::storage().resources().username_reservation_queue(),
-                (owner_key(&base),),
-            )
+            .try_fetch(reservation_queue(), (owner_key(&base),))
             .await
             .expect("per-key queue read")
-            .map(|value| value.decode().expect("decode queue").0.len() as u32)
+            .map(|value| {
+                <subxt::ext::codec::Compact<u32> as subxt::ext::codec::Decode>::decode(
+                    &mut value.bytes(),
+                )
+                .expect("decode queue length")
+                .0
+            })
             .unwrap_or(0);
         assert_eq!(
             state.queue_len, queue_len,

@@ -10,10 +10,8 @@
 //! neither.
 
 use chain_types::contract::{
-    all_generated, generated_constant, generated_storage, Contract, Item, Requirement, Shape,
-    ASSET_HUB_SIGNING, PEOPLE_SIGNING,
+    Contract, Item, Requirement, Shape, ASSET_HUB_SIGNING, PEOPLE_SIGNING,
 };
-use chain_types::people;
 
 use super::attest::AttestShape;
 
@@ -63,44 +61,6 @@ const REGISTERED_NAMES: Requirement = Requirement::AnyOf(&[
     },
 ]);
 
-// What [`super::people`] reads through the generated API, which the runtime
-// must declare as the vendored metadata does.
-const GENERATED_ALLOWANCE: Requirement = Requirement::Check {
-    name: "generated API",
-    check: |metadata| {
-        generated_storage(
-            metadata,
-            &people::storage().people_lite().attestation_allowance(),
-        )
-    },
-};
-
-const GENERATED_ACCOUNT: Requirement = Requirement::Check {
-    name: "generated API",
-    check: |metadata| generated_storage(metadata, &people::storage().system().account()),
-};
-
-/// Only on a runtime that keeps device names: on one that keeps consumers
-/// only these items are absent, which [`REGISTERED_NAMES`] accepts.
-const GENERATED_NAMES: Requirement = Requirement::Check {
-    name: "generated API",
-    check: |metadata| {
-        all_generated([
-            generated_storage(metadata, &people::storage().resources().username_owner_of()),
-            generated_storage(
-                metadata,
-                &people::storage().resources().username_reservation_queue(),
-            ),
-            generated_constant(
-                metadata,
-                &people::constants()
-                    .resources()
-                    .max_reservation_queue_length(),
-            ),
-        ])
-    },
-};
-
 // Either chain.
 
 const SYSTEM_ACCOUNT: Item = Item::storage("System", "Account", 1);
@@ -147,9 +107,7 @@ pub const API_PEOPLE: Contract = Contract {
         Requirement::One(ATTEST),
         ATTEST_SHAPE,
         Requirement::One(ATTESTATION_ALLOWANCE),
-        GENERATED_ALLOWANCE,
         REGISTERED_NAMES,
-        GENERATED_NAMES,
     ],
 };
 
@@ -157,7 +115,7 @@ pub const API_PEOPLE: Contract = Contract {
 /// the queue's free lane reads.
 pub const API_PEOPLE_QUEUE: Contract = Contract {
     chain: PEOPLE,
-    requirements: &[Requirement::One(SYSTEM_ACCOUNT), GENERATED_ACCOUNT],
+    requirements: &[Requirement::One(SYSTEM_ACCOUNT)],
 };
 
 /// What `device-attestation-api` relies on in People: [`API_PEOPLE`], plus
@@ -188,9 +146,7 @@ pub const QUEUE_PEOPLE: Contract = Contract {
     chain: PEOPLE,
     requirements: &[
         Requirement::One(SYSTEM_ACCOUNT),
-        GENERATED_ACCOUNT,
         Requirement::One(ATTESTATION_ALLOWANCE),
-        GENERATED_ALLOWANCE,
     ],
 };
 
@@ -204,11 +160,8 @@ pub const WRITER_PEOPLE: Contract = Contract {
         Requirement::One(FORCE_BATCH),
         Requirement::One(PROXY),
         Requirement::One(ATTESTATION_ALLOWANCE),
-        GENERATED_ALLOWANCE,
         Requirement::One(SYSTEM_ACCOUNT),
-        GENERATED_ACCOUNT,
         REGISTERED_NAMES,
-        GENERATED_NAMES,
         Requirement::One(EXTRINSIC_FAILED),
         Requirement::One(PROXY_EXECUTED),
         Requirement::One(ITEM_COMPLETED),

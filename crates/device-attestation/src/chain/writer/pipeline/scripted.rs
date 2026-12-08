@@ -196,7 +196,7 @@ fn events(metadata: &subxt::Metadata, extrinsics: usize) -> Vec<u8> {
             )],
         )
         .encode_as_type_to(event_ty, metadata.types(), &mut bytes)
-        .expect("ExtrinsicSuccess encodes against the vendored metadata");
+        .expect("ExtrinsicSuccess encodes against the fixture's metadata");
         Compact(0_u32).encode_to(&mut bytes); // topics
     }
     bytes

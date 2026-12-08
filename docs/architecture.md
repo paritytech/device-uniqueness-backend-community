@@ -235,7 +235,8 @@ Operational invariants an agent must respect when touching the code.
   live beside the code that uses them: `device_attestation::chain::contract`,
   `username_indexer::gateway::CONTRACT`, `turn::proof::roots::CONTRACT` and
   `invite_tickets::chain::contracts`. A change that reads or calls something new adds it there in
-  the same change; each contract has a test that the vendored metadata meets it. Which shape is
+  the same change; each contract has a test that every recorded runtime in `chain-fixtures` meets
+  it. Which shape is
   live is still read where it is used, per block, because a runtime can upgrade while a role runs.
   Where a role does not stop on a chain problem, the check follows the same rule: the writer's
   dotNS lane checks at each dial and parks, and turn's root refresher checks at each reconnect and
@@ -570,14 +571,19 @@ Operational invariants an agent must respect when touching the code.
   `ProofOfInk`, so there the crate compiles to nothing and `dub` has no invite-tickets roles. The
   signing path, the transaction-extension tuples and the edge route table are the same on every
   network (the tuples are the union of every known runtime's extensions).
-- **`chain-types` is the only place chain types live.** Static codegen from vendored metadata at
-  `crates/chain-types/metadata/metadata.<network>.scale`; online transport + signing live in
-  `device-attestation::chain`, never in `chain-types`. Regenerate with the `subxt metadata …` command
-  at the top of `crates/chain-types/src/lib.rs`. It holds one subxt config per chain family,
-  `PeopleConfig` and `AssetHubConfig`. Their transaction-extension sets differ, and a merged
-  tuple would exceed subxt's 26-member ceiling. **Only People is code-generated.** The Asset Hub
-  surface is one extrinsic and two storage reads, built dynamically by name rather than by
-  vendoring a second, faster-churning metadata blob.
+- **`chain-types` holds what the services share about the chains; `chain-client` connects and
+  signs.** `chain-types` has one subxt config per chain family, `PeopleConfig` and
+  `AssetHubConfig` (their transaction-extension sets differ, and a merged tuple would exceed subxt's
+  26-member ceiling), those extension tuples, the contracts each role checks at connect
+  (`chain_types::contract`), and the People API generated from the vendored
+  `crates/chain-types/metadata/metadata.<network>.scale`. Regenerate it with the `subxt metadata …`
+  command at the top of `crates/chain-types/src/lib.rs`. It opens no connection and holds no key:
+  the reconnecting transport, batched storage reads and signing are `chain-client`'s. Only `turn`'s
+  root refresher and the invite pool use the generated API. `device-attestation` and
+  `username-indexer` read and encode both chains dynamically, by name, into types of their own, so
+  a runtime upgrade that leaves their items alone needs no new build. Asset Hub has no generated
+  API: `metadata/ah.<network>.scale` is vendored beside the People blob, but nothing is generated
+  from it.
 - **HTTP** (`device-attestation::http`): router in `http.rs` wrapped in a tower-http stack
   (request-id → trace → 30s timeout) with graceful shutdown. Health at `/livez`, `/readyz` (gates on
   a live Postgres `SELECT 1`, the People Chain RPC and the Asset Hub RPC),
