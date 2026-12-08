@@ -5,7 +5,7 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use chain_types::contract::{
-    all_generated, field_type, storage_key_takes, storage_value_type, variants_include, Contract,
+    all_checks, field_type, storage_key_takes, storage_value_type, variants_include, Contract,
     Item, Requirement,
 };
 use chain_types::PeopleConfig;
@@ -42,7 +42,7 @@ const COLLECTIONS_TYPES: Requirement = Requirement::Check {
                 variants_include(metadata.types(), ring_size, RingExponent::NAMES)
                     .map_err(|error| format!("Members::Collections' ring_size: {error}"))
             });
-        all_generated([key, ring_size])
+        all_checks([key, ring_size])
     },
 };
 

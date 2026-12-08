@@ -20,17 +20,8 @@
 //! [`check_extensions`] does the same for the transaction extensions a signed
 //! transaction must carry.
 //!
-//! An item the code still reads or calls through the generated API is held to
-//! more than its name: subxt refuses it unless the live runtime declares it
-//! exactly as the vendored metadata does, types included. A call that takes a
-//! `RuntimeCall` (`Utility::force_batch`, `Proxy::proxy`) covers every call of
-//! every pallet, so it no longer matches after almost any runtime upgrade. A
-//! role lists those items in a [`Requirement::Check`] built from
-//! [`generated_call`], [`generated_storage`] and [`generated_constant`], so
-//! such a runtime is refused when the role connects, not on the first use.
-//!
-//! An item the code reads dynamically is held to the types it reads it with
-//! instead: a [`Requirement::Check`] built from [`storage_key_takes`],
+//! An item the code reads dynamically is held to the types it reads it with:
+//! a [`Requirement::Check`] built from [`storage_key_takes`],
 //! [`storage_value_reads_as`] and [`constant_reads_as`] (or [`field_type`],
 //! [`is_unsigned`], [`is_sequence`] and [`variants_include`], for a value read
 //! field by field) refuses a runtime whose keys or values the code would fail
@@ -218,8 +209,7 @@ pub enum Requirement {
     /// shape is named, for the error.
     AnyOf(&'static [Shape]),
     /// A check written in code, for what names alone do not capture: the shape
-    /// of a call's argument, the transaction extensions, or the items used
-    /// through the generated API.
+    /// of a call's argument, or the transaction extensions.
     Check {
         /// What it checks, for the error.
         name: &'static str,
@@ -369,74 +359,9 @@ pub const ASSET_HUB_SIGNING: Requirement = Requirement::Check {
     },
 };
 
-/// Why `metadata` refuses `payload`, a call built with the generated API:
-/// the runtime declares the call with other types than the vendored metadata
-/// does. `Ok` for a call the runtime lacks, which the contract's
-/// [`Item::call`] reports.
-pub fn generated_call(
-    metadata: &Metadata,
-    payload: &impl subxt::tx::Payload,
-) -> Result<(), String> {
-    let Some(details) = payload.validation_details() else {
-        return Ok(());
-    };
-    let live = metadata
-        .pallet_by_name(details.pallet_name)
-        .and_then(|pallet| pallet.call_hash(details.call_name));
-    generated(
-        live,
-        details.hash,
-        format_args!("{}::{} (call)", details.pallet_name, details.call_name),
-    )
-}
-
-/// [`generated_call`] for a storage entry read through the generated API.
-pub fn generated_storage(
-    metadata: &Metadata,
-    address: &impl subxt::storage::Address,
-) -> Result<(), String> {
-    let Some(hash) = address.validation_hash() else {
-        return Ok(());
-    };
-    let live = metadata
-        .pallet_by_name(address.pallet_name())
-        .and_then(|pallet| pallet.storage_hash(address.entry_name()));
-    generated(
-        live,
-        hash,
-        format_args!(
-            "{}::{} (storage)",
-            address.pallet_name(),
-            address.entry_name()
-        ),
-    )
-}
-
-/// [`generated_call`] for a constant read through the generated API.
-pub fn generated_constant(
-    metadata: &Metadata,
-    address: &impl subxt::constants::Address,
-) -> Result<(), String> {
-    let Some(hash) = address.validation_hash() else {
-        return Ok(());
-    };
-    let live = metadata
-        .pallet_by_name(address.pallet_name())
-        .and_then(|pallet| pallet.constant_hash(address.constant_name()));
-    generated(
-        live,
-        hash,
-        format_args!(
-            "{}::{} (constant)",
-            address.pallet_name(),
-            address.constant_name()
-        ),
-    )
-}
-
-/// Joins the failures of several checks (`generated_*` or type checks) into
-/// one, for a [`Requirement::Check`].
-pub fn all_generated(checks: impl IntoIterator<Item = Result<(), String>>) -> Result<(), String> {
+/// Joins the failures of several type checks into one, for a
+/// [`Requirement::Check`].
+pub fn all_checks(checks: impl IntoIterator<Item = Result<(), String>>) -> Result<(), String> {
     let failures: Vec<String> = checks.into_iter().filter_map(Result::err).collect();
     if failures.is_empty() {
         Ok(())
@@ -625,19 +550,6 @@ pub fn variants_include(
     }
 }
 
-fn generated(
-    live: Option<[u8; 32]>,
-    built: [u8; 32],
-    item: fmt::Arguments<'_>,
-) -> Result<(), String> {
-    match live {
-        Some(live) if live != built => Err(format!(
-            "{item} is declared with other types than in the vendored metadata the code is built from"
-        )),
-        _ => Ok(()),
-    }
-}
-
 /// The names of the transaction extensions a tuple of them can encode.
 pub trait ExtensionNames {
     /// Each element's `NAME`, in order.
@@ -782,65 +694,13 @@ mod tests {
     const ITEM_COMPLETED: Item = Item::event("Utility", "ItemCompleted");
     const NONCE: Item = Item::runtime_api("AccountNonceApi", "account_nonce");
 
-    /// The People blob of the other network: a runtime the generated API was
-    /// not built from.
-    fn other_runtime() -> Metadata {
-        let bytes: &[u8] = if crate::NETWORK == "testnet" {
-            include_bytes!("../metadata/metadata.polkadot.scale")
-        } else {
-            include_bytes!("../metadata/metadata.testnet.scale")
-        };
-        Metadata::decode_from(bytes).unwrap()
-    }
-
-    fn generated_items(metadata: &Metadata) -> Vec<Result<(), String>> {
-        vec![
-            generated_call(metadata, &crate::people::tx().utility().force_batch(vec![])),
-            generated_storage(metadata, &crate::people::storage().system().account()),
-            generated_constant(metadata, &crate::people::constants().system().version()),
-        ]
-    }
-
     #[test]
-    fn the_generated_api_matches_the_vendored_metadata() {
-        for result in generated_items(&crate::metadata_arc()) {
-            result.unwrap();
-        }
-    }
-
-    #[test]
-    fn a_call_that_takes_a_runtime_call_differs_on_another_runtime() {
-        let failure = generated_call(
-            &other_runtime(),
-            &crate::people::tx().utility().force_batch(vec![]),
-        )
-        .unwrap_err();
+    fn all_checks_reports_every_failure() {
+        assert_eq!(all_checks([Ok(()), Ok(())]), Ok(()));
         assert_eq!(
-            failure,
-            "Utility::force_batch (call) is declared with other types than in the vendored \
-             metadata the code is built from"
-        );
-    }
-
-    #[test]
-    fn all_generated_reports_every_failure() {
-        assert_eq!(all_generated([Ok(()), Ok(())]), Ok(()));
-        assert_eq!(
-            all_generated([Err("a".to_owned()), Ok(()), Err("b".to_owned())]),
+            all_checks([Err("a".to_owned()), Ok(()), Err("b".to_owned())]),
             Err("a; b".to_owned())
         );
-    }
-
-    /// The `polkadot` runtime has no `ProofOfInk`: its absence is the
-    /// contract's [`Item::storage`] to report.
-    #[cfg(invite_tickets)]
-    #[test]
-    fn an_item_the_runtime_lacks_is_left_to_the_contract() {
-        generated_storage(
-            &other_runtime(),
-            &crate::people::storage().proof_of_ink().available_invites(),
-        )
-        .unwrap();
     }
 
     const fn people(requirements: &'static [Requirement]) -> Contract {

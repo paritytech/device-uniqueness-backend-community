@@ -225,13 +225,9 @@ Operational invariants an agent must respect when touching the code.
   code knows (`Resources::UsernameOwnerOf` and the reservation queue, or `Resources::Consumers`;
   the gateway limits in storage, or as constants), and code-defined checks cover what names alone
   do not: `attest`'s consumer registration (`AttestShape`), the transaction extensions a signing
-  role must encode, and every item a role still reads or calls through the generated API, which
-  subxt refuses unless the live runtime declares it exactly as the vendored metadata does
-  (`generated_call` / `generated_storage` / `generated_constant`), and every item a role reads
-  dynamically, held to the types the code encodes its keys and decodes its value with
-  (`storage_key_takes` / `storage_value_reads_as` / `constant_reads_as`). A call that takes a
-  `RuntimeCall`, like the invite pool's `force_batch` and `proxy`, covers every call of the runtime,
-  so almost any runtime upgrade fails that check until the role is rebuilt against new metadata. A role checks only the contracts for what it does (the api's People contract
+  role must encode, and the types of every item a role reads dynamically, held to the types the
+  code encodes its keys and decodes its value with (`storage_key_takes` / `storage_value_reads_as`
+  / `constant_reads_as`). A role checks only the contracts for what it does (the api's People contract
   grows with `QUEUE_ENABLED`, the writer's Asset Hub one with `DOTNS_SETTLE_ENABLED`, the invite
   pool's with `POOL_DIMS`) and refuses the runtime naming **every** item that failed. The contracts
   live beside the code that uses them: `device_attestation::chain::contract`,
@@ -581,12 +577,11 @@ Operational invariants an agent must respect when touching the code.
   (`chain_types::contract`), and the People API generated from the vendored
   `crates/chain-types/metadata/metadata.<network>.scale`. Regenerate it with the `subxt metadata …`
   command at the top of `crates/chain-types/src/lib.rs`. It opens no connection and holds no key:
-  the reconnecting transport, batched storage reads and signing are `chain-client`'s. Only the
-  invite pool uses the generated API. `device-attestation`, `turn` and `username-indexer` read and
-  encode the chains dynamically, by name, into types of their own, so a runtime upgrade that leaves
-  their items alone needs no new build. Asset Hub has no generated
-  API: `metadata/ah.<network>.scale` is vendored beside the People blob, but nothing is generated
-  from it.
+  the reconnecting transport, batched storage reads and signing are `chain-client`'s. No service
+  uses the generated API: every one reads and encodes the chains dynamically, by name, into types
+  of its own, so a runtime upgrade that leaves their items alone needs no new build. Asset Hub has
+  no generated API: `metadata/ah.<network>.scale` is vendored beside the People blob, but nothing
+  is generated from it.
 - **HTTP** (`device-attestation::http`): router in `http.rs` wrapped in a tower-http stack
   (request-id → trace → 30s timeout) with graceful shutdown. Health at `/livez`, `/readyz` (gates on
   a live Postgres `SELECT 1`, the People Chain RPC and the Asset Hub RPC),

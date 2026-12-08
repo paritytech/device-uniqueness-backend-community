@@ -2538,6 +2538,7 @@ dependencies = [
  "jwt-verify",
  "metrics",
  "rand 0.8.6",
+ "scale-info",
  "schnorrkel",
  "serde",
  "serde_json",
