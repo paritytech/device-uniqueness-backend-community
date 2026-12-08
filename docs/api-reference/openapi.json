@@ -416,7 +416,7 @@
         "tags": [
           "Usernames"
         ],
-        "summary": "Reserve a lite username and enqueue it for on-chain registration.",
+        "summary": "Reserve a device name and enqueue it for on-chain registration.",
         "operationId": "register",
         "requestBody": {
           "content": {
@@ -493,7 +493,7 @@
             }
           },
           "409": {
-            "description": "Preferred digits taken, no digits available, username taken, too many pending claims for the authenticated account (it already holds `USERNAME_MAX_OPEN_CLAIMS_PER_SUBJECT` claims, default 3, on any base, that have not landed and still hold a discriminator: in flight, or failed within the last 30 minutes; `{\"error\": \"Too many pending username claims for this account. Try again once one completes.\"}`; temporary, and voucher claims are exempt), or the claim carries `dotns.reservedUsername` for a personhood name that is already owned or whose reservation queue is full — checked against the reserved name itself, which `attest` takes as its own argument and which need not be `username`. The runtime checks that leg *before* it writes the lite username, and the consumer signature covers it, so submitting would cost the whole registration and no server-side retry could rescue it. Re-sign for another `dotns.reservedUsername`.",
+            "description": "Preferred digits taken, no digits available, username taken, too many pending claims for the authenticated account (it already holds `USERNAME_MAX_OPEN_CLAIMS_PER_SUBJECT` claims, default 3, on any base, that have not landed and still hold a discriminator: in flight, or failed within the last 30 minutes; `{\"error\": \"Too many pending username claims for this account. Try again once one completes.\"}`; temporary, and voucher claims are exempt), or the claim carries `dotns.reservedUsername` for a personhood name that is already owned or whose reservation queue is full — checked against the reserved name itself, which `attest` takes as its own argument and which need not be `username`. The runtime checks that leg *before* it writes the device name, and the consumer signature covers it, so submitting would cost the whole registration and no server-side retry could rescue it. Re-sign for another `dotns.reservedUsername`.",
             "content": {
               "application/json": {
                 "schema": {},
@@ -937,7 +937,7 @@
             "description": "Ticket race lost — a concurrent request claimed the contended ticket."
           },
           "410": {
-            "description": "`dim` is `Game`. The People runtime no longer has Game invitations (players join with lite or full personhood), so no Game ticket is issued. Checked before any other field, and still counted against the per-subject rate limit."
+            "description": "`dim` is `Game`. The People runtime no longer has Game invitations (players join with devicehood or personhood), so no Game ticket is issued. Checked before any other field, and still counted against the per-subject rate limit."
           },
           "422": {
             "description": "Pool exhausted — no `available` ticket in the `(dim, network)` pool."
@@ -1245,7 +1245,7 @@
               "string",
               "null"
             ],
-            "description": "The bare personhood name to reserve. Its own name on chain — it need\nnot be `username`, and availability is checked against *this* name, not\nagainst the base of the lite username in the same claim.",
+            "description": "The bare personhood name to reserve. Its own name on chain — it need\nnot be `username`, and availability is checked against *this* name, not\nagainst the base of the device name in the same claim.",
             "example": "reservedname"
           }
         }
@@ -1630,7 +1630,7 @@
           },
           "username": {
             "type": "string",
-            "description": "The username exactly as the chain holds it: the full username when\npresent, otherwise the lite username with its suffix unchanged\n(`alice.06`, never `alice.6` — the padded form is the only one\n`UsernameOwnerOf` answers to).",
+            "description": "The username exactly as the chain holds it: the full username when\npresent, otherwise the device name with its suffix unchanged\n(`alice.06`, never `alice.6` — the padded form is the only one\n`UsernameOwnerOf` answers to).",
             "example": "alice.12"
           },
           "status": {
@@ -2036,7 +2036,7 @@
     },
     {
       "name": "Invitation Tickets",
-      "description": "Synchronous invitation-credential claims from a pre-staged, on-chain-registered sr25519 keypair pool. The route the shipping iOS/Android apps call for ProofOfInk credentials. Game invitations are retired: joining a game takes lite or full personhood."
+      "description": "Synchronous invitation-credential claims from a pre-staged, on-chain-registered sr25519 keypair pool. The route the shipping iOS/Android apps call for ProofOfInk credentials. Game invitations are retired: joining a game takes devicehood or personhood."
     },
     {
       "name": "TURN",

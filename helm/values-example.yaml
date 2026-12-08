@@ -22,6 +22,8 @@ global:
     PEOPLE_RPC_URL: TODO-wss-people-rpc
     # Same network as PEOPLE_RPC_URL — dotNS claims are global and unrecoverable.
     ASSET_HUB_RPC_URL: TODO-wss-asset-hub-rpc
+    # The People Chain's SS58 prefix: "42" on paseo-next-v2, "0" on polkadot-test.
+    PEOPLE_SS58_PREFIX: TODO-people-ss58-prefix
     PEOPLE_NETWORK: paseo
     QUEUE_ENABLED: "false"
     ATTESTER_ACCOUNT: TODO-attester-ss58

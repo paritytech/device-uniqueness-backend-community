@@ -265,7 +265,7 @@ async fn retired_game_tickets_are_gone_and_never_handed_out() {
     assert_eq!(
         body_json(response).await,
         serde_json::json!({
-            "error": "Game invitation tickets are retired. Joining a game requires lite or full personhood."
+            "error": "Game invitation tickets are retired. Joining a game requires devicehood or personhood."
         })
     );
 

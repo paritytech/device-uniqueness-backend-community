@@ -17,6 +17,10 @@ pub enum BootstrapTrigger {
     /// A checkpoint existed but belonged to a different chain, so the
     /// projection built from it was discarded. See [`ensure_seeded`].
     ChainChanged,
+    /// A checkpoint existed for this chain, but its accounts were rendered
+    /// with a different SS58 prefix than `PEOPLE_SS58_PREFIX` now names, so
+    /// the projection was discarded to re-render every row.
+    Ss58PrefixChanged,
 }
 
 /// Result of one complete finalized bootstrap scan.
@@ -62,6 +66,9 @@ enum CheckpointState {
     Usable,
     /// A checkpoint for a different chain; it and the projection were deleted.
     Discarded,
+    /// A checkpoint for this chain whose rows were rendered with another SS58
+    /// prefix; it and the projection were deleted.
+    PrefixChanged,
 }
 
 /// Seed the projection from a full finalized snapshot only when there is no
@@ -76,6 +83,7 @@ pub async fn ensure_seeded(
     chain: &AssetHubChain,
     page_size: u32,
 ) -> Result<Option<BootstrapReport>, BootstrapError> {
+    let ss58_prefix = crate::ss58::validate_prefix(chain.people_ss58_prefix())?;
     let mut lock_connection = pool.acquire().await?;
     lock_connection.close_on_drop();
     sqlx::query("SELECT pg_advisory_lock($1)")
@@ -83,10 +91,11 @@ pub async fn ensure_seeded(
         .execute(&mut *lock_connection)
         .await?;
 
-    let trigger = match reconcile_chain_identity(pool, chain).await? {
+    let trigger = match reconcile_chain_identity(pool, chain, ss58_prefix).await? {
         CheckpointState::Usable => return Ok(None),
         CheckpointState::Absent => BootstrapTrigger::FreshDatabase,
         CheckpointState::Discarded => BootstrapTrigger::ChainChanged,
+        CheckpointState::PrefixChanged => BootstrapTrigger::Ss58PrefixChanged,
     };
 
     bootstrap_locked(pool, chain, page_size, trigger)
@@ -95,44 +104,84 @@ pub async fn ensure_seeded(
 }
 
 /// Clear the stored checkpoint and the projection built from it when the
-/// connected chain's genesis hash differs from the one it was stamped with.
+/// connected chain's genesis hash differs from the one it was stamped with, or
+/// when its rows were rendered with a different SS58 prefix than `ss58_prefix`.
 ///
-/// Catching up cannot fix it: `ensure_seeded` skips the scan while the row
-/// exists, so the dead chain's rows would persist behind the new chain's tail.
-/// Safe because the projection is derived — the next bootstrap rebuilds it.
+/// Catching up cannot fix either: `ensure_seeded` skips the scan while the row
+/// exists, so the dead chain's rows would persist behind the new chain's tail,
+/// and a row is re-rendered only when its account changes on chain. Safe
+/// because the projection is derived — the next bootstrap rebuilds it.
 ///
-/// A NULL `genesis_hash` predates the column and is adopted rather than
-/// treated as a mismatch. Both writes share one transaction.
+/// A NULL `genesis_hash` or `ss58_prefix` predates its column and is adopted
+/// (stamped with the live value) rather than treated as a mismatch. Each
+/// discard's writes share one transaction.
 async fn reconcile_chain_identity(
     pool: &PgPool,
     chain: &AssetHubChain,
+    ss58_prefix: u16,
 ) -> Result<CheckpointState, BootstrapError> {
     let live_genesis = chain.online().genesis_hash().0;
 
-    let Some(row) = sqlx::query("SELECT genesis_hash FROM sync_state WHERE id = 1")
+    let Some(row) = sqlx::query("SELECT genesis_hash, ss58_prefix FROM sync_state WHERE id = 1")
         .fetch_optional(pool)
         .await?
     else {
         return Ok(CheckpointState::Absent);
     };
 
-    let stored: Option<Vec<u8>> = row.try_get("genesis_hash")?;
-    let Some(stored) = stored else {
-        sqlx::query("UPDATE sync_state SET genesis_hash = $1, updated_at = now() WHERE id = 1")
-            .bind(live_genesis.as_slice())
-            .execute(pool)
-            .await?;
-        tracing::info!(
-            genesis_hash = %hex::encode(live_genesis),
-            "adopted an unstamped checkpoint; projection kept"
-        );
-        return Ok(CheckpointState::Usable);
-    };
+    let stored_genesis: Option<Vec<u8>> = row.try_get("genesis_hash")?;
+    let stored_prefix: Option<i32> = row.try_get("ss58_prefix")?;
 
-    if stored == live_genesis.as_slice() {
-        return Ok(CheckpointState::Usable);
+    if let Some(stored) = &stored_genesis {
+        if stored.as_slice() != live_genesis.as_slice() {
+            let discarded = discard_projection(pool).await?;
+            tracing::warn!(
+                stored_genesis = %hex::encode(stored),
+                live_genesis = %hex::encode(live_genesis),
+                discarded_rows = discarded,
+                "connected chain is not the one this projection was built from; discarded it, re-bootstrapping"
+            );
+            return Ok(CheckpointState::Discarded);
+        }
     }
 
+    if let Some(stored) = stored_prefix {
+        if stored != i32::from(ss58_prefix) {
+            let discarded = discard_projection(pool).await?;
+            tracing::warn!(
+                stored_ss58_prefix = stored,
+                configured_ss58_prefix = ss58_prefix,
+                discarded_rows = discarded,
+                "projection was rendered with another SS58 prefix; discarded it, re-bootstrapping"
+            );
+            return Ok(CheckpointState::PrefixChanged);
+        }
+    }
+
+    if stored_genesis.is_none() || stored_prefix.is_none() {
+        sqlx::query(
+            "UPDATE sync_state SET
+                genesis_hash = COALESCE(genesis_hash, $1),
+                ss58_prefix = COALESCE(ss58_prefix, $2),
+                updated_at = now()
+             WHERE id = 1",
+        )
+        .bind(live_genesis.as_slice())
+        .bind(i32::from(ss58_prefix))
+        .execute(pool)
+        .await?;
+        tracing::info!(
+            genesis_hash = %hex::encode(live_genesis),
+            ss58_prefix,
+            "adopted an unstamped checkpoint; projection kept"
+        );
+    }
+    Ok(CheckpointState::Usable)
+}
+
+/// Delete the checkpoint and every projection row in one transaction, so the
+/// next bootstrap starts from nothing. Returns the number of rows discarded.
+async fn discard_projection(pool: &PgPool) -> Result<u64, sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("DELETE FROM sync_state WHERE id = 1")
         .execute(&mut *tx)
@@ -142,14 +191,7 @@ async fn reconcile_chain_identity(
         .await?
         .rows_affected();
     tx.commit().await?;
-
-    tracing::warn!(
-        stored_genesis = %hex::encode(&stored),
-        live_genesis = %hex::encode(live_genesis),
-        discarded_rows = discarded,
-        "connected chain is not the one this projection was built from; discarded it, re-bootstrapping"
-    );
-    Ok(CheckpointState::Discarded)
+    Ok(discarded)
 }
 
 async fn bootstrap_locked(
@@ -167,7 +209,7 @@ async fn bootstrap_locked(
     let snapshot_number = at.block_number();
     let snapshot_number_db = i64::try_from(snapshot_number)
         .map_err(|_| BootstrapError::SnapshotNumber(snapshot_number))?;
-    let ss58_prefix = crate::ss58::validate_prefix(chain_types::people_ss58_prefix())?;
+    let ss58_prefix = crate::ss58::validate_prefix(chain.people_ss58_prefix())?;
 
     let mut entries = at
         .storage()
@@ -263,6 +305,7 @@ async fn bootstrap_locked(
         snapshot_number_db,
         snapshot_hash,
         genesis_hash,
+        ss58_prefix,
         indexed,
         skipped,
     )
@@ -279,26 +322,29 @@ async fn bootstrap_locked(
 /// Persist the resumable finalized checkpoint after a full snapshot commits.
 ///
 /// Written last in the success path, so the checkpoint advances only when the
-/// whole snapshot landed; idempotent. `genesis_hash` is stamped here because
-/// bootstrap is the only writer that establishes the row, and a row without it
-/// reads as pre-guard and is adopted ([`reconcile_chain_identity`]).
+/// whole snapshot landed; idempotent. `genesis_hash` and `ss58_prefix` are
+/// stamped here because bootstrap is the only writer that establishes the row,
+/// and a row without them reads as pre-guard and is adopted
+/// ([`reconcile_chain_identity`]).
 async fn write_checkpoint(
     pool: &PgPool,
     snapshot_number: i64,
     snapshot_hash: [u8; 32],
     genesis_hash: [u8; 32],
+    ss58_prefix: u16,
     indexed: u64,
     skipped: u64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO sync_state (
             id, last_finalized_number, last_finalized_hash, genesis_hash,
-            last_synced_at, records_indexed, decode_failures, updated_at
-         ) VALUES (1, $1, $2, $3, now(), $4, $5, now())
+            ss58_prefix, last_synced_at, records_indexed, decode_failures, updated_at
+         ) VALUES (1, $1, $2, $3, $4, now(), $5, $6, now())
          ON CONFLICT (id) DO UPDATE SET
             last_finalized_number = EXCLUDED.last_finalized_number,
             last_finalized_hash = EXCLUDED.last_finalized_hash,
             genesis_hash = EXCLUDED.genesis_hash,
+            ss58_prefix = EXCLUDED.ss58_prefix,
             last_synced_at = EXCLUDED.last_synced_at,
             records_indexed = EXCLUDED.records_indexed,
             decode_failures = EXCLUDED.decode_failures,
@@ -307,6 +353,7 @@ async fn write_checkpoint(
     .bind(snapshot_number)
     .bind(snapshot_hash.as_slice())
     .bind(genesis_hash.as_slice())
+    .bind(i32::from(ss58_prefix))
     .bind(indexed as i64)
     .bind(skipped as i64)
     .execute(pool)

@@ -306,6 +306,16 @@ chart every time, so a `fail` here is the last check that always runs.
 {{- if not $g.env.ASSET_HUB_RPC_URL }}
 {{- fail "ASSET_HUB_RPC_URL is empty — the writer, device-attestation-api and username-indexer (or all-in-one) abort at boot without it" }}
 {{- end }}
+{{/* Search renders accounts with People's SS58 prefix, which the indexer
+     cannot read from Asset Hub. A wrong one fails nothing, so at least an
+     absent one must. `0` is a real prefix (polkadot-test): test for absence,
+     not falsiness. */}}
+{{- if or (hasKey $enabled "username-indexer") (hasKey $enabled "all-in-one") }}
+{{- $ss58 := index $g.env "PEOPLE_SS58_PREFIX" }}
+{{- if or (kindIs "invalid" $ss58) (eq (toString $ss58) "") }}
+{{- fail "global.env.PEOPLE_SS58_PREFIX is empty — username-indexer (or all-in-one) aborts at boot without it. \"42\" on paseo-next-v2 and previewnet, \"0\" on polkadot-test" }}
+{{- end }}
+{{- end }}
 {{- if not (hasKey $enabled "device-attestation-chain-writer") }}
 {{- fail "device-attestation-chain-writer is not deployed — dotNS intake would be accepted and never submitted" }}
 {{- end }}

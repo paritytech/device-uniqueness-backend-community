@@ -119,6 +119,14 @@ require_key device-attestation-chain-writer ASSET_HUB_RPC_URL
 require_key device-attestation-api ASSET_HUB_RPC_URL
 require_key username-indexer ASSET_HUB_RPC_URL
 forbid_key username-indexer PEOPLE_RPC_URL
+# Accounts render with People's SS58 prefix, which the indexer cannot read from
+# Asset Hub, so it is configuration — and only the indexer's (forbidden below
+# on every other service).
+require_key username-indexer PEOPLE_SS58_PREFIX
+for service in device-attestation-api device-attestation-chain-writer registration-queue \
+  invite-tickets-api invite-tickets-pool turn-api notify-relay; do
+  forbid_key "$service" PEOPLE_SS58_PREFIX
+done
 require_key device-attestation-chain-writer ATTESTER_ACCOUNT
 require_key device-attestation-api ATTESTER_ACCOUNT
 for service in registration-queue \
@@ -344,7 +352,9 @@ fi
 #     tokens every service accepts, sign chain transactions as a dev account,
 #     or mint TURN credentials;
 #   - chain endpoints: a default silently points an unconfigured environment at
-#     a public network, and the two must always name the same one.
+#     a public network, and the two must always name the same one;
+#   - the People SS58 prefix: a default would render every account of the other
+#     network's deployments with the wrong prefix, and nothing would fail.
 # `CONTAINER_KEY=SOURCE_VAR` names a key interpolated from a differently named
 # host variable (`CONTAINER_KEY: ${SOURCE_VAR:-}`).
 NO_DEFAULT_KEYS=(
@@ -355,6 +365,7 @@ NO_DEFAULT_KEYS=(
   INVITER_SIGNER_SURI=INVITE_INVITER_SIGNER_SURI
   PEOPLE_RPC_URL
   ASSET_HUB_RPC_URL
+  PEOPLE_SS58_PREFIX
 )
 for file in docker-compose.yml docker-compose.debug.yml; do
   for entry in "${NO_DEFAULT_KEYS[@]}"; do

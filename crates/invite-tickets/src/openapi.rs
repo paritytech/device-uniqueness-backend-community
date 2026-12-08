@@ -94,8 +94,8 @@ impl Modify for SecurityAddon {
         (name = "Invitation Tickets",
          description = "Synchronous invitation-credential claims from a pre-staged, \
 on-chain-registered sr25519 keypair pool. The route the shipping iOS/Android apps \
-call for ProofOfInk credentials. Game invitations are retired: joining a game takes lite \
-or full personhood.")
+call for ProofOfInk credentials. Game invitations are retired: joining a game takes \
+devicehood or personhood.")
     ),
     paths(crate::http::claim_ticket),
     components(schemas(ClaimRequest, ClaimResponse)),

@@ -121,7 +121,7 @@ pub(crate) struct Dotns {
     signed_at: i64,
     /// The bare personhood name to reserve. Its own name on chain — it need
     /// not be `username`, and availability is checked against *this* name, not
-    /// against the base of the lite username in the same claim.
+    /// against the base of the device name in the same claim.
     #[serde(default)]
     #[schema(example = "reservedname")]
     reserved_username: Option<String>,

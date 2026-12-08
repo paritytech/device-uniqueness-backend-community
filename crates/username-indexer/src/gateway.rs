@@ -6,8 +6,8 @@
 //! Every device name is issued through the gateway, which records each
 //! account's labels in `AccountNames` (`account → {lite, full}`, each with the
 //! chat key the contracts hold) and announces every write with `NameReserved`
-//! or `NameRegistered`. The People runtime stops keeping usernames with
-//! paritytech/individuality-community#129, so this is the one place they live.
+//! or `NameRegistered`. Once the People runtime stops keeping usernames, this
+//! is the one place they live.
 //!
 //! No Asset Hub API is generated: these types decode dynamically against the
 //! connected runtime's metadata, naming only the fields the indexer reads.
@@ -320,7 +320,7 @@ mod tests {
     async fn live_account_names_and_events_decode() {
         let url = std::env::var("ASSET_HUB_RPC_URL")
             .unwrap_or_else(|_| "wss://paseo-asset-hub-next-rpc.polkadot.io".to_string());
-        let chain = crate::chain::AssetHubChain::connect(&url, 100)
+        let chain = crate::chain::AssetHubChain::connect(&url, 100, 42)
             .await
             .expect("live Asset Hub RPC");
         let at = chain.online().at_current_block().await.expect("a block");

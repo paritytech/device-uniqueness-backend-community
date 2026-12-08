@@ -57,10 +57,10 @@ impl IntoResponse for AppError {
     }
 }
 
-/// The 410 body. Game invitation tickets were retired with the runtime's
-/// invite path; joining a game now takes lite or full personhood.
+/// The 410 body. The runtime has no Game invite path; joining a game takes
+/// devicehood or personhood.
 pub const DIM_RETIRED_MESSAGE: &str =
-    "Game invitation tickets are retired. Joining a game requires lite or full personhood.";
+    "Game invitation tickets are retired. Joining a game requires devicehood or personhood.";
 
 pub type AppResult<T> = Result<T, AppError>;
 

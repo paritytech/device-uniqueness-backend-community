@@ -678,12 +678,12 @@ mod tests {
 
     #[test]
     fn three_reservations_fit_before_the_gateway_limits_moved_and_one_after() {
-        // `MaxContractCallWeight` before individuality-community#253.
+        // `MaxContractCallWeight`, on a runtime with the limits as constants.
         assert_eq!(
             reserve_name_batch_cap(MAX_EXTRINSIC, (100_000_000_000, 2 * 1024 * 1024)),
             3
         );
-        // `MaxLimits.contract_call_weight` from #253 on.
+        // `MaxLimits.contract_call_weight`, on a runtime with the limits in storage.
         assert_eq!(
             reserve_name_batch_cap(MAX_EXTRINSIC, (128_000_000_000, 4 * 1024 * 1024)),
             1
@@ -735,7 +735,7 @@ mod tests {
         assert_eq!(Weight::from(weight), (100_000_000_000, 2 * 1024 * 1024));
     }
 
-    /// `GatewayLimits` as individuality-community#253 declares it, with
+    /// `GatewayLimits` as a runtime with the limits in storage declares it, with
     /// `Weight`'s compact fields, built by hand because no fixture runs that
     /// runtime yet.
     mod limits_253 {
@@ -787,7 +787,7 @@ mod tests {
         use subxt::ext::codec::{Compact, Encode as _};
 
         let (id, types) = limits_253::registry();
-        // `DotnsMaxLimits` in next-asset-hub-paseo after #253.
+        // `DotnsMaxLimits` in next-asset-hub-paseo.
         let bytes = (
             Compact(128_000_000_000u64),
             Compact(4_194_304u64),

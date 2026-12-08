@@ -41,11 +41,19 @@ pub enum ChainError {
 pub struct AssetHubChain {
     client: OnlineClient<AssetHubConfig>,
     rpc: LegacyRpcMethods<RpcConfigFor<AssetHubConfig>>,
+    /// The People Chain's SS58 prefix, which accounts read from here are
+    /// rendered with (see `Config::people_ss58_prefix`).
+    people_ss58_prefix: u16,
 }
 
 impl AssetHubChain {
-    /// Connect and configure bounded legacy storage paging.
-    pub async fn connect(url: &str, storage_page_size: u32) -> Result<Self, ChainError> {
+    /// Connect and configure bounded legacy storage paging. Accounts read
+    /// through this handle render with `people_ss58_prefix`.
+    pub async fn connect(
+        url: &str,
+        storage_page_size: u32,
+        people_ss58_prefix: u16,
+    ) -> Result<Self, ChainError> {
         let reconnecting = ReconnectingRpcClient::builder()
             .build(url)
             .await
@@ -60,15 +68,25 @@ impl AssetHubChain {
         let client = OnlineClient::from_backend(Arc::new(backend))
             .await
             .map_err(|source| ChainError::Initialize(Box::new(source)))?;
-        Ok(Self::from_parts(client, rpc_client))
+        Ok(Self::from_parts(client, rpc_client, people_ss58_prefix))
     }
 
     /// Wrap an already-constructed online client (offline replay tests).
-    pub fn from_parts(client: OnlineClient<AssetHubConfig>, rpc: RpcClient) -> Self {
+    pub fn from_parts(
+        client: OnlineClient<AssetHubConfig>,
+        rpc: RpcClient,
+        people_ss58_prefix: u16,
+    ) -> Self {
         Self {
             client,
             rpc: LegacyRpcMethods::new(rpc),
+            people_ss58_prefix,
         }
+    }
+
+    /// The SS58 prefix accounts are rendered with: the People Chain's.
+    pub fn people_ss58_prefix(&self) -> u16 {
+        self.people_ss58_prefix
     }
 
     pub fn online(&self) -> &OnlineClient<AssetHubConfig> {

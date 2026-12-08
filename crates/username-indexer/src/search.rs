@@ -59,7 +59,7 @@ pub struct SearchUsername {
     #[schema(example = "5Example")]
     pub account_id: String,
     /// The username exactly as the chain holds it: the full username when
-    /// present, otherwise the lite username with its suffix unchanged
+    /// present, otherwise the device name with its suffix unchanged
     /// (`alice.06`, never `alice.6` — the padded form is the only one
     /// `UsernameOwnerOf` answers to).
     #[schema(example = "alice.12")]

@@ -99,8 +99,7 @@ The vocabulary above is **not** "make 11 folders." Folders appear incrementally:
 - **DIM tickets (Proof-of-Ink)** → DIM ticket **claims** go through
   `/api/v1/invitation-ticket/claim`, which is the `invite-tickets` service. There is deliberately no
   separate request/status pair: the claim is synchronous. There are no Game tickets: the runtime
-  dropped Game invitations (paritytech/individuality-community#284), so joining a game takes lite or
-  full personhood and a `Game` claim answers `410 Gone`.
+  has no Game invitations, so joining a game takes devicehood or personhood and a `Game` claim answers `410 Gone`.
 - **gateway** → Caddy path routing (infra).
 
 ### Guardrails — do NOT create these as separate crates/services
@@ -226,10 +225,10 @@ Operational invariants an agent must respect when touching the code.
 - **A claim's optional full-name reservation is checked before it is accepted, because it cannot be
   dropped afterwards.** `dotns.reservedUsername` is relayed into `attest`'s `reserved_username` — the
   bare, undiscriminated *personhood* name. It is **its own name**: `attest` takes it as a separate
-  argument from the lite username, and nothing requires it to be that username's base, so the
+  argument from the device name, and nothing requires it to be that username's base, so the
   preflight reads the reservation state of the reserved name — not of the base being claimed under —
   and only skips the extra read when the two are equal. The runtime validates that leg **before** it
-  writes the lite username, so a name already owned (`Resources::UsernameReservationTaken`), a
+  writes the device name, so a name already owned (`Resources::UsernameReservationTaken`), a
   reservation queue at `Resources::MaxReservationQueueLength` (`QueueFull`), or an account that
   already reserved (`AlreadyHasReservation`) costs the caller the **whole** registration, not just
   the reservation.
@@ -473,8 +472,8 @@ Operational invariants an agent must respect when touching the code.
 - **The gateway lane's freshness bounds come from the chain, not from config, and can change at
   runtime.** `reserve_name` enforces a validity window and a future-skew bound against the client's
   `signedAt`: the `DotnsGateway::Limits` storage value, which governance changes with `set_limits`
-  within the runtime's `MinLimits`/`MaxLimits`, or on a runtime from before individuality-community#253
-  the `MaxValiditySeconds`/`MaxFutureSkewSeconds` constants. The writer picks the source from what the
+  within the runtime's `MinLimits`/`MaxLimits`, or on a runtime that still keeps them as
+  constants the `MaxValiditySeconds`/`MaxFutureSkewSeconds` constants. The writer picks the source from what the
   metadata declares, reads it on every pass, and enforces **both** bounds before spending an extrinsic — device-attestation-api's
   `DOTNS_MAX_FUTURE_SKEW_SECS` is a separate value on a separate process and cannot be the only
   guard. The backend **cannot re-sign**; only the client holds the candidate key. An aged-out row
@@ -589,15 +588,15 @@ Operational invariants an agent must respect when touching the code.
 - **`username-indexer` projects Asset Hub's `DotnsGateway::AccountNames`, not People.** The gateway
   issues every device name and records each account's labels there (`{lite, full}`, each with the
   chat key the contracts hold), and announces every write with `NameReserved` or `NameRegistered`.
-  People's `Resources` stops keeping usernames with paritytech/individuality-community#129, so this
-  is the one source that outlives that upgrade. Bootstrap scans the map; each finalized block's
+  Once People's `Resources` stops keeping usernames, this is the one source left. Bootstrap scans the map; each finalized block's
   gateway events name the accounts to re-read. The device-name label is the username, the full label
   shadows it for display, and the chat key is the identifier key, which DUB registers as the chat
   key. Asset Hub has no generated API here: the record and the two events decode dynamically
   against the connected runtime, naming only the fields read. An account with no device-name label, or no
   chat key on either label, cannot fill a row and is skipped. Accounts render with the **People**
-  SS58 prefix, read from the vendored People metadata, because that is how clients know them and
-  Asset Hub's own prefix differs on `testnet`.
+  SS58 prefix, because that is how clients know them and Asset Hub's own prefix differs on
+  `testnet`. The indexer has no People connection to read it from, so it is required configuration
+  (`PEOPLE_SS58_PREFIX`, no default).
   *Trade-off:* a device name that reached People but never Asset Hub (a dotNS lane that failed
   terminally) is not searchable. After the People upgrade it exists nowhere else either.
 - **`username-indexer` serializes projection writes on one Postgres advisory lock.** Bootstrap and
@@ -612,6 +611,12 @@ Operational invariants an agent must respect when touching the code.
   unconditional because the projection is derived state — the alternative is an indexer that resumes
   on a position from a chain it shares no history with and serves the dead chain's usernames. A NULL
   stamp means the row predates the column and is adopted rather than rebuilt.
+- **A projection is usable only with the SS58 prefix it was rendered with.** `sync_state.ss58_prefix`
+  stamps the `PEOPLE_SS58_PREFIX` every `account_id_ss58` was encoded with. The prefix is
+  configuration, so it can change while the chain stays the same; on boot a mismatch discards the
+  checkpoint and the rows together and a full bootstrap re-renders them, because incremental sync
+  only rewrites accounts that change on chain and would otherwise leave the projection mixing two
+  prefixes. A NULL stamp is adopted with the configured prefix, as for the genesis.
 - **`username-indexer` public reads share one per-IP rate-limit bucket, and it is the outermost
   layer on the route.** It does no cryptography by design, so a caller that has exhausted its window
   cannot force JWT verification or puzzle hashing. The gateway forwards the GET surface to the

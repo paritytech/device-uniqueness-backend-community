@@ -120,16 +120,19 @@ For anything past that you need, on whichever network you target:
 - for invites, an inviter account holding `AvailableInvites` quota.
 
 The binary is **built for one People runtime**: `DUB_NETWORK` is `testnet` (the
-default — paseo-next-v2) or `polkadot` (polkadot-test). It picks
+default — paseo-next-v2 and previewnet) or `polkadot` (polkadot-test). It picks
 the vendored People metadata and, on `polkadot` — whose runtime has no
 `ProofOfInk` — leaves the invite-tickets services out. Set it in `.env` before
 building, together with `COMPOSE_PROFILES` and the RPC endpoints; see
 [Choosing a network](docs/operations.md#choosing-a-network).
 
 If you repoint `PEOPLE_RPC_URL`, point `ASSET_HUB_RPC_URL` at an Asset Hub on
-the same network running the `signed_at` `reserve_name` in the same edit. The
-dotNS lane is not optional; where the shape does not match, the writer parks the
-lane rather than submitting.
+the same network running the `signed_at` `reserve_name` in the same edit, and
+set `PEOPLE_SS58_PREFIX` to that network's People prefix (`42` on paseo-next-v2
+and previewnet, `0` on polkadot-test) — nothing fails on a wrong one, search
+just renders accounts as another network's. The dotNS lane is not optional;
+where the shape does not match, the writer parks the lane rather than
+submitting.
 
 [docs/operations.md](docs/operations.md) covers this from zero, including the
 secret boundaries the compose file enforces and why they are worth keeping.

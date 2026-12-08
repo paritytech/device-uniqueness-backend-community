@@ -211,7 +211,7 @@ verification.",
 contended ticket.",
          example = json!({ "error": "Ticket race lost" })),
         (status = 410, description = "`dim` is `Game`. The People runtime no longer has Game \
-invitations (players join with lite or full personhood), so no Game ticket is issued. \
+invitations (players join with devicehood or personhood), so no Game ticket is issued. \
 Checked before any other field, and still counted against the per-subject rate limit.",
          example = json!({ "error": crate::http::error::DIM_RETIRED_MESSAGE })),
         (status = 422, description = "Pool exhausted — no `available` ticket in the \
