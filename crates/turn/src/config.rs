@@ -22,6 +22,10 @@ pub const PROOF_ROOT_REFRESH: std::time::Duration = std::time::Duration::from_se
 /// verification slot. Clients give one fetch 5 s, and the verification itself
 /// runs after the wait, so 3 s leaves that margin.
 pub const DEFAULT_PROOF_MAX_WAIT_MS: &str = "3000";
+/// The clients' fetch timeout. `TURN_PROOF_MAX_WAIT_MS` must stay below it: a
+/// request still queued when the client gives up would spend a verification
+/// slot on a caller that has gone, and the client retries on top of it.
+pub const CLIENT_FETCH_TIMEOUT_MS: u64 = 5000;
 /// Default `TURN_PROOF_MAX_WAITERS`: the queue depth per process. A waiter
 /// holds only its request, so the bound guards memory, not CPU; size it to
 /// what the process verifies within `TURN_PROOF_MAX_WAIT_MS`.
@@ -333,10 +337,28 @@ impl ProofConfig {
             "TURN_PROOF_MAX_WAIT_MS",
             parse_var("TURN_PROOF_MAX_WAIT_MS", DEFAULT_PROOF_MAX_WAIT_MS)?,
         )?;
+        if max_wait_ms >= CLIENT_FETCH_TIMEOUT_MS {
+            return Err(ConfigError::Invalid {
+                key: "TURN_PROOF_MAX_WAIT_MS",
+                reason: format!(
+                    "must be below the clients' {CLIENT_FETCH_TIMEOUT_MS} ms fetch timeout, \
+                     got {max_wait_ms}"
+                ),
+            });
+        }
         let max_waiters: usize = positive(
             "TURN_PROOF_MAX_WAITERS",
             parse_var("TURN_PROOF_MAX_WAITERS", DEFAULT_PROOF_MAX_WAITERS)?,
         )?;
+        if max_waiters > tokio::sync::Semaphore::MAX_PERMITS {
+            return Err(ConfigError::Invalid {
+                key: "TURN_PROOF_MAX_WAITERS",
+                reason: format!(
+                    "must be at most {}, got {max_waiters}",
+                    tokio::sync::Semaphore::MAX_PERMITS
+                ),
+            });
+        }
         let suffix: u32 = parse_var("TURN_PROOF_CONTEXT_SUFFIX", "0")?;
         Ok(Some(Self {
             rpc_url: required_var("TURN_PROOF_RPC_URL")?,
@@ -567,6 +589,38 @@ mod provider_tests {
             );
             std::env::set_var(key, "100");
         }
+    }
+
+    #[test]
+    fn the_proof_queue_refuses_a_wait_past_the_client_timeout() {
+        let _guard = ENV_LOCK.lock().expect("lock");
+        let _env = Env::set(&PROOF_ENV);
+        let _wait = Env::set(&[("TURN_PROOF_MAX_WAIT_MS", "4999")]);
+        assert!(
+            ProofConfig::from_env().is_ok(),
+            "4999 ms is under the timeout"
+        );
+        for wait in ["5000", "6000"] {
+            std::env::set_var("TURN_PROOF_MAX_WAIT_MS", wait);
+            assert!(
+                ProofConfig::from_env().is_err(),
+                "TURN_PROOF_MAX_WAIT_MS={wait} must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn the_proof_queue_refuses_more_waiters_than_a_semaphore_holds() {
+        let _guard = ENV_LOCK.lock().expect("lock");
+        let _env = Env::set(&PROOF_ENV);
+        let max = tokio::sync::Semaphore::MAX_PERMITS.to_string();
+        let _waiters = Env::set(&[("TURN_PROOF_MAX_WAITERS", max.as_str())]);
+        assert!(ProofConfig::from_env().is_ok(), "MAX_PERMITS is accepted");
+        std::env::set_var("TURN_PROOF_MAX_WAITERS", usize::MAX.to_string());
+        assert!(
+            ProofConfig::from_env().is_err(),
+            "usize::MAX must be refused, not panic"
+        );
     }
 
     #[test]
