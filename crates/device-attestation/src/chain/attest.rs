@@ -202,6 +202,8 @@ mod tests {
                 "{fixture:?}"
             );
         }
+        AttestShape::try_from(&*chain_types::metadata_arc())
+            .expect("the vendored runtime's attest has a known shape");
     }
 
     #[test]

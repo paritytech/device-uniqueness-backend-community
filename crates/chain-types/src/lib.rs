@@ -792,7 +792,8 @@ mod tests {
         }
     }
 
-    /// Every fixture, with the tuple that signs for its chain.
+    /// Every fixture and this build's vendored blobs, with the tuple that
+    /// signs for its chain.
     fn every_runtime() -> Vec<(
         String,
         subxt::metadata::ArcMetadata,
@@ -807,7 +808,51 @@ mod tests {
                 ASSET_HUB_TUPLE_EXTENSIONS,
             )
         });
-        people.into_iter().chain(asset_hub).collect()
+        let vendored = [
+            (
+                "vendored People".to_owned(),
+                metadata_arc(),
+                TUPLE_EXTENSIONS,
+            ),
+            (
+                "vendored Asset Hub".to_owned(),
+                asset_hub::metadata_arc(),
+                ASSET_HUB_TUPLE_EXTENSIONS,
+            ),
+        ];
+        people
+            .into_iter()
+            .chain(asset_hub)
+            .chain(vendored)
+            .collect()
+    }
+
+    /// The fixtures are what the offline tests check a runtime's shape
+    /// against, so the runtime this build is generated from has to be one of
+    /// them: refreshing a vendored blob to a runtime no fixture records fails
+    /// here, until that runtime's fixture is recorded too.
+    #[test]
+    fn each_vendored_blob_is_a_fixture_runtime() {
+        let people = chain_fixtures::RuntimeVersion::of(&metadata_arc());
+        assert!(
+            chain_fixtures::People::ALL.iter().any(|fixture| {
+                fixture.spec_name() == people.spec_name
+                    && fixture.spec_version() == people.spec_version
+            }),
+            "vendored People runtime {} {} has no fixture in chain-fixtures",
+            people.spec_name,
+            people.spec_version
+        );
+        let asset_hub = chain_fixtures::RuntimeVersion::of(&asset_hub::metadata_arc());
+        assert!(
+            chain_fixtures::AssetHub::ALL.iter().any(|fixture| {
+                fixture.spec_name() == asset_hub.spec_name
+                    && fixture.spec_version() == asset_hub.spec_version
+            }),
+            "vendored Asset Hub runtime {} {} has no fixture in chain-fixtures",
+            asset_hub.spec_name,
+            asset_hub.spec_version
+        );
     }
 
     #[test]

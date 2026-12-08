@@ -717,6 +717,8 @@ mod tests {
                 "{fixture:?}"
             );
         }
+        LimitsSource::of(&chain_types::asset_hub::metadata_arc())
+            .expect("the vendored runtime declares its limits in a known place");
     }
 
     #[test]
@@ -734,9 +736,11 @@ mod tests {
             let weight =
                 RawWeight::decode_as_type(&mut constant.value(), constant.ty(), metadata.types())
                     .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
-            if fixture == AssetHub::NextAssetHubPaseo3006000 {
-                assert_eq!(Weight::from(weight), (100_000_000_000, 2 * 1024 * 1024));
-            }
+            assert_eq!(
+                Weight::from(weight),
+                (100_000_000_000, 2 * 1024 * 1024),
+                "{fixture:?}"
+            );
         }
     }
 

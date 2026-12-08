@@ -76,10 +76,14 @@ Thirteen crates today (plans may add more independently-deployable service crate
 - `chain-fixtures` — test-only (a dev-dependency, never in a binary): recorded People and Asset Hub
   metadata, one per runtime shape the services branch on (`People::ALL`, `AssetHub::ALL`), and
   `mock::client`, an `OnlineClient` over a mock RPC that runs offline. A test that depends on a
-  runtime's shape names the fixture with that shape, or loops over `ALL`; it does not read
-  `chain_types::metadata_arc()`. Two shapes no chain runs yet are derived in code from a recorded
-  blob (`People::ConsumersOnly`, `AssetHub::LimitsInStorage`). The crate docs hold the command that
-  records a blob; add one only when a test needs a shape the others lack.
+  runtime's shape names the fixture with that shape, or loops over `ALL`, rather than reading
+  `chain_types::metadata_arc()`. The vendored blobs stay covered: each service's contract test also
+  checks them, and `chain-types` fails if a vendored blob's runtime has no fixture — so refreshing
+  `metadata.<network>.scale` or `ah.<network>.scale` to a new runtime means recording its fixture
+  too. Two shapes no chain runs yet are derived in code from a recorded blob
+  (`People::ConsumersOnly`, `AssetHub::LimitsInStorage`); a derivation adds new registry types
+  rather than editing shared ones. The crate docs hold the command that records a blob; add one
+  only when a test needs a shape the others lack.
 
 Each service's boundary, persistence, endpoints, and data-flow invariants are in `docs/architecture.md`.
 

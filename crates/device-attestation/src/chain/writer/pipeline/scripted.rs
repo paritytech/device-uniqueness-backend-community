@@ -31,9 +31,8 @@ use super::*;
 use crate::chain::lease;
 use crate::chain::outbox::{Guard, NewReservation};
 
-/// The scripted chain runs [`chain_fixtures::AssetHub::NextAssetHubPaseo3006000`].
-const SPEC_VERSION: u32 = chain_fixtures::AssetHub::NextAssetHubPaseo3006000.spec_version();
-const TRANSACTION_VERSION: u32 = 22;
+/// The runtime the scripted chain runs.
+const FIXTURE: chain_fixtures::AssetHub = chain_fixtures::AssetHub::NextAssetHubPaseo3006000;
 const LEASE: &str = "pipeline-scripted-test-writer";
 /// The same advisory lock `tests/dotns_live.rs` takes: both clear dotNS rows.
 const EXCLUSIVE_LOCK: i64 = 0x0d07_1553;
@@ -210,22 +209,14 @@ fn account_info(nonce: u32) -> Vec<u8> {
     bytes
 }
 
+/// `Core_version`'s answer: [`FIXTURE`]'s own `System::Version`, so the
+/// versions a transaction signs with are the ones its metadata declares.
 fn runtime_version() -> Vec<u8> {
-    (
-        "next-asset-hub-paseo".to_string(),
-        "next-asset-hub-paseo".to_string(),
-        1_u32,
-        SPEC_VERSION,
-        0_u32,
-        Vec::<([u8; 8], u32)>::new(),
-        TRANSACTION_VERSION,
-        1_u8,
-    )
-        .encode()
+    chain_fixtures::mock::core_version(&chain_fixtures::RuntimeVersion::of(&FIXTURE.metadata()))
 }
 
 async fn scripted_chain(state: Arc<Mutex<State>>) -> AssetHub {
-    let metadata = chain_fixtures::AssetHub::NextAssetHubPaseo3006000.metadata();
+    let metadata = FIXTURE.metadata();
     let account_prefix = [
         sp_crypto_hashing::twox_128(b"System"),
         sp_crypto_hashing::twox_128(b"Account"),
@@ -410,7 +401,7 @@ async fn scripted_chain(state: Arc<Mutex<State>>) -> AssetHub {
     let rpc = RpcClient::new(mock);
     let backend = subxt::backend::LegacyBackend::builder().build(rpc.clone());
     let config = chain_types::AssetHubConfig::default();
-    subxt::Config::set_metadata_for_spec_version(&config, SPEC_VERSION, metadata);
+    subxt::Config::set_metadata_for_spec_version(&config, FIXTURE.spec_version(), metadata);
     let client = subxt::OnlineClient::from_backend_with_config(config, Arc::new(backend))
         .await
         .expect("a client over the scripted chain");

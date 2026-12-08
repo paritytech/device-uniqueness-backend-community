@@ -157,6 +157,9 @@ mod tests {
                 .check(&fixture.metadata())
                 .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
         }
+        CONTRACT
+            .check(&chain_types::asset_hub::metadata_arc())
+            .unwrap_or_else(|error| panic!("vendored: {error}"));
     }
 
     fn entry(label: &str, chat: Option<u8>) -> NameEntry {

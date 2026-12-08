@@ -108,13 +108,23 @@ fn defaults(version: &RuntimeVersion, metadata_bytes: &[u8]) -> MockRpcClientBui
 
     MockRpcClient::builder()
         .method_handler("chain_getBlockHash", |params| {
-            let number = param::<Option<u64>>(&params, 0).flatten();
-            let hash = match number {
-                Some(0) => Some(GENESIS_HASH),
-                None | Some(BLOCK_NUMBER) => Some(BLOCK_HASH),
-                Some(_) => None,
-            };
-            async move { Json(hash.map(|hash| format!("{hash:?}"))) }
+            let answer = block_number(&params).map(|number| {
+                let hash = match number {
+                    Some(0) => Some(GENESIS_HASH),
+                    None | Some(BLOCK_NUMBER) => Some(BLOCK_HASH),
+                    Some(_) => None,
+                };
+                Json(hash.map(|hash| format!("{hash:?}")))
+            });
+            async move {
+                answer.ok_or_else(|| {
+                    subxt_rpcs::Error::User(subxt_rpcs::UserError {
+                        code: -32602,
+                        message: "invalid block number".to_owned(),
+                        data: None,
+                    })
+                })
+            }
         })
         .method_handler("chain_getFinalizedHead", |_| async {
             Json(format!("{BLOCK_HASH:?}"))
@@ -177,6 +187,25 @@ pub fn hex_of(bytes: &[u8]) -> String {
     format!("0x{}", hex::encode(bytes))
 }
 
+/// `chain_getBlockHash`'s block number: `Some(None)` when it is absent or
+/// null (the head), `Some(Some(n))` for a number or a `0x` hex string, and
+/// `None` for anything else, which the node refuses.
+fn block_number(params: &Option<Box<RawValue>>) -> Option<Option<u64>> {
+    let Some(params) = params else {
+        return Some(None);
+    };
+    let all: Vec<Value> = serde_json::from_str(params.get()).ok()?;
+    match all.first() {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::Number(number)) => number.as_u64().map(Some),
+        Some(Value::String(hex)) => {
+            let digits = hex.strip_prefix("0x")?;
+            u64::from_str_radix(digits, 16).ok().map(Some)
+        }
+        Some(_) => None,
+    }
+}
+
 /// The `index`th positional parameter of a request, if it parses as `T`.
 #[must_use]
 pub fn param<T: serde::de::DeserializeOwned>(
@@ -209,6 +238,37 @@ mod tests {
             assert_eq!(at.spec_version(), fixture.spec_version(), "{fixture:?}");
             assert!(at.metadata_ref().pallet_by_name("DotnsGateway").is_some());
         }
+    }
+
+    #[tokio::test]
+    async fn block_hash_reads_the_number_in_any_form_the_rpc_takes() {
+        use subxt_rpcs::client::RpcParams;
+
+        let (_client, rpc) =
+            client::<subxt::PolkadotConfig>(People::NextPeoplePaseo3006000.bytes(), |b| b).await;
+        let hash_of = |number: Option<Value>| {
+            let rpc = rpc.clone();
+            async move {
+                let mut params = RpcParams::new();
+                if let Some(number) = number {
+                    params.push(number).unwrap();
+                }
+                rpc.request::<Option<H256>>("chain_getBlockHash", params)
+                    .await
+            }
+        };
+
+        assert_eq!(hash_of(None).await.unwrap(), Some(BLOCK_HASH));
+        assert_eq!(hash_of(Some(Value::Null)).await.unwrap(), Some(BLOCK_HASH));
+        assert_eq!(hash_of(Some(json!(0))).await.unwrap(), Some(GENESIS_HASH));
+        assert_eq!(
+            hash_of(Some(json!("0x0"))).await.unwrap(),
+            Some(GENESIS_HASH)
+        );
+        assert_eq!(hash_of(Some(json!("0x1"))).await.unwrap(), Some(BLOCK_HASH));
+        assert_eq!(hash_of(Some(json!(7))).await.unwrap(), None);
+        assert!(hash_of(Some(json!("zero"))).await.is_err());
+        assert!(hash_of(Some(json!(-1))).await.is_err());
     }
 
     #[tokio::test]
