@@ -12,10 +12,11 @@
 //! message when it is not. One release works on any network, before and after
 //! the runtime upgrade, and switches as soon as the upgrade is enacted.
 //!
-//! The context is `blake2_256("product/peopl." ++ network_suffix ++ "/" ++
-//! "sig/" ++ 28 zero bytes)`, as the runtime's
-//! `indiv_support::context::signing_payload` builds it for the personhood
-//! product.
+//! The context's bytes are taken from the constant as they are, never derived
+//! here. They differ by chain as well as by network: on the `next-people-paseo`
+//! / `next-asset-hub-paseo` 3006000 runtimes, People's `PeopleLite` context is
+//! not Asset Hub's `DotnsGateway` one. So each signature is checked against the
+//! context of the pallet that will verify it, read from that chain.
 
 use subxt::ext::codec::Encode as _;
 use subxt_signer::sr25519::{verify, PublicKey, Signature};
@@ -195,8 +196,9 @@ mod tests {
         Keypair::from_uri(&SecretUri::from_str("//Alice").unwrap()).unwrap()
     }
 
-    /// Builds the personhood signing context on the network with
-    /// `network_suffix`, as the runtime does.
+    /// Builds the personhood product's signing context on the network with
+    /// `network_suffix`. The tests use it as a well-formed context; which
+    /// context a chain uses is whatever its constant holds.
     fn signing_context(network_suffix: &[u8]) -> [u8; 32] {
         BlakeTwo256
             .hash(&[b"product/peopl.", network_suffix, b"/sig/", &[0u8; 28]].concat())
@@ -208,9 +210,22 @@ mod tests {
     const PERSONHOOD_PASEO: &str =
         "50a0143eac8dc44969947d41ad201c0717c0456425b2631fefdcfbd7b2b23d62";
 
+    /// The derivation matches the runtime's own test, and it is the context
+    /// `DotnsGateway` declares on the paseo Asset Hub — but not `PeopleLite`'s
+    /// on paseo People (see `each_chain_has_its_own_context`).
     #[test]
     fn signing_context_matches_the_runtime() {
+        use chain_fixtures::{AssetHub, People};
+
         assert_eq!(hex::encode(signing_context(b"paseo")), PERSONHOOD_PASEO);
+        assert_eq!(
+            account_signature_form(&AssetHub::NextAssetHubPaseo3006000.metadata(), DOTNS_PALLET),
+            AccountSignatureForm::InContext(signing_context(b"paseo"))
+        );
+        assert_ne!(
+            account_signature_form(&People::NextPeoplePaseo3006000.metadata(), PEOPLE_PALLET),
+            AccountSignatureForm::InContext(signing_context(b"paseo"))
+        );
     }
 
     #[test]
@@ -261,6 +276,106 @@ mod tests {
                 AccountSignatureForm::Plain
             );
         }
+    }
+
+    /// Signs `message` as a client would for a runtime declaring `form`.
+    fn sign_in(keypair: &Keypair, form: &AccountSignatureForm, message: &[u8]) -> Vec<u8> {
+        let context: &[u8] = match form {
+            AccountSignatureForm::Plain => &[],
+            AccountSignatureForm::InContext(context) => context,
+        };
+        keypair.sign(&[context, message].concat()).0.to_vec()
+    }
+
+    /// The pallet's raw `SigningContext` bytes, read without
+    /// [`account_signature_form`].
+    fn raw_context(metadata: &subxt::Metadata, pallet: &str) -> Option<Vec<u8>> {
+        metadata
+            .pallet_by_name(pallet)?
+            .constant_by_name(SIGNING_CONTEXT_CONSTANT)
+            .map(|constant| constant.value().to_vec())
+    }
+
+    /// Every recorded runtime, with the pallet that verifies its candidate
+    /// signatures.
+    fn every_runtime() -> Vec<(String, subxt::ArcMetadata, &'static str)> {
+        use chain_fixtures::{AssetHub, People};
+
+        People::ALL
+            .map(|fixture| (format!("{fixture:?}"), fixture.metadata(), PEOPLE_PALLET))
+            .into_iter()
+            .chain(
+                AssetHub::ALL
+                    .map(|fixture| (format!("{fixture:?}"), fixture.metadata(), DOTNS_PALLET)),
+            )
+            .collect()
+    }
+
+    /// For each recorded runtime: a candidate signature made the way that
+    /// runtime declares verifies, and one made in the other form does not.
+    #[test]
+    fn each_runtime_accepts_only_the_form_it_declares() {
+        let keypair = alice();
+        let candidate = keypair.public_key().0;
+        let ring_vrf_key = [7u8; 32];
+        let message = candidate_message(&candidate, &ring_vrf_key);
+        let some_context = AccountSignatureForm::InContext(signing_context(b"paseo"));
+
+        for (runtime, metadata, pallet) in every_runtime() {
+            let form = account_signature_form(&metadata, pallet);
+            match (&form, raw_context(&metadata, pallet)) {
+                (AccountSignatureForm::InContext(context), Some(raw)) => {
+                    assert_eq!(context.as_slice(), raw, "{runtime}: the context's bytes");
+                }
+                (AccountSignatureForm::Plain, None) => {}
+                (form, raw) => panic!("{runtime}: read {form:?} from {raw:?}"),
+            }
+
+            let right = sign_in(&keypair, &form, &message);
+            assert!(
+                verify_candidate_signature(&candidate, &right, &ring_vrf_key, &form),
+                "{runtime}: a signature in the declared form must verify"
+            );
+
+            let other = match form {
+                AccountSignatureForm::Plain => some_context,
+                AccountSignatureForm::InContext(_) => AccountSignatureForm::Plain,
+            };
+            let wrong = sign_in(&keypair, &other, &message);
+            assert!(
+                !verify_candidate_signature(&candidate, &wrong, &ring_vrf_key, &form),
+                "{runtime}: a signature in {other:?} must not verify against {form:?}"
+            );
+        }
+    }
+
+    /// People and Asset Hub of one network carry different contexts, so a
+    /// signature made for one chain's pallet is refused by the other's. This is
+    /// why the context is read per pallet from its own chain, never shared
+    /// across chains or derived from a network name.
+    #[test]
+    fn each_chain_has_its_own_context() {
+        use chain_fixtures::{AssetHub, People};
+
+        let people =
+            account_signature_form(&People::NextPeoplePaseo3006000.metadata(), PEOPLE_PALLET);
+        let asset_hub =
+            account_signature_form(&AssetHub::NextAssetHubPaseo3006000.metadata(), DOTNS_PALLET);
+        assert!(matches!(people, AccountSignatureForm::InContext(_)));
+        assert!(matches!(asset_hub, AccountSignatureForm::InContext(_)));
+        assert_ne!(people, asset_hub, "one network, two chains, two contexts");
+
+        let keypair = alice();
+        let candidate = keypair.public_key().0;
+        let ring_vrf_key = [7u8; 32];
+        let message = candidate_message(&candidate, &ring_vrf_key);
+        let for_asset_hub = sign_in(&keypair, &asset_hub, &message);
+        assert!(!verify_candidate_signature(
+            &candidate,
+            &for_asset_hub,
+            &ring_vrf_key,
+            &people
+        ));
     }
 
     #[test]

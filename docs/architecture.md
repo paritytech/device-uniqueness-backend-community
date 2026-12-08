@@ -488,6 +488,14 @@ Operational invariants an agent must respect when touching the code.
   (`payload_version`), and the writer logs it on retries and terminal failures, so a chain signature
   rejection is attributable to the format the client declared. Supporting a new format is a new
   `PayloadVersion` variant, which the candidate verifier matches exhaustively.
+- **Each verifying pallet's `SigningContext` decides the candidate signature's form.** A runtime
+  that checks account signatures in a signing context exposes it as the `SigningContext` constant
+  of the pallet that verifies them: `PeopleLite` on People, `DotnsGateway` on Asset Hub. The
+  backend checks a candidate signature against the context of the pallet that will verify it, read
+  from that chain's live metadata at the block it works against, with its bytes used as they are;
+  with no constant, against the plain message. The contexts differ by chain as well as by
+  network (People's and Asset Hub's are not the same on one network), so a context is never
+  shared between chains or derived from a network name.
 - **The People runtime's `attest` shape decides the accepted format.** `PeopleLite.attest`'s consumer
   registration either carries `username` and `reserved_username` (format `1`) or does not (format
   `2`). The backend reads which from the live runtime metadata, the same way it reads the signing
