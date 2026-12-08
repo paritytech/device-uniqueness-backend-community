@@ -12,6 +12,17 @@ Pre-1.0, a breaking change bumps the **minor**. Pin an exact `vX.Y.Z`.
 `all-in-one`) before upgrading: `42` on paseo-next-v2 and previewnet, `0` on
 polkadot-test. Without it the indexer refuses to boot.
 
+### Added
+
+- **`ANDROID_SIGNING_DIGEST_PLAYSTORE` and `ANDROID_SIGNING_DIGEST_WEBSITE`
+  take a comma-separated list of SHA-256 fingerprints.** After a Play App
+  Signing key upgrade, Android 16 and lower report the previous certificate
+  and Android 17+ the new one; list both so neither is rejected with
+  `APK_FINGERPRINT_MISMATCH`. Every listed Play digest counts toward
+  `appFromOfficialStore`. The list applies to Play Integrity, key attestation
+  and Widevine evidence alike. A single value works as before; a blank or
+  malformed entry (`a,,b`, a trailing comma) fails at boot.
+
 ### Changed
 
 - **`username-indexer` takes the People SS58 prefix from `PEOPLE_SS58_PREFIX`

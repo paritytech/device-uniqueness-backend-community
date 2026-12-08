@@ -135,9 +135,9 @@ pub fn validate(
                 .collect()
         })
         .unwrap_or_default();
-    let matches_expected = |digest: &[u8]| {
-        digest == params.playstore_digest.as_slice() || digest == params.website_digest.as_slice()
-    };
+    let is_playstore = |digest: &[u8]| params.playstore_digests.iter().any(|d| d == digest);
+    let matches_expected =
+        |digest: &[u8]| is_playstore(digest) || params.website_digests.iter().any(|d| d == digest);
     if token_digests.is_empty() {
         if !policy.accept_missing_app_integrity {
             codes.push(APK_FINGERPRINT_MISMATCH);
@@ -174,8 +174,5 @@ pub fn validate(
     // here. Strict already demands both, so its verdict is unchanged.
     let play_distributed =
         app_recognition == Some("PLAY_RECOGNIZED") && licensing == Some("LICENSED");
-    Ok(play_distributed
-        && token_digests
-            .iter()
-            .any(|d| d == params.playstore_digest.as_slice()))
+    Ok(play_distributed && token_digests.iter().any(|d| is_playstore(d)))
 }

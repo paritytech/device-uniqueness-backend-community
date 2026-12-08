@@ -121,10 +121,10 @@ pub struct VerifyParams<'a> {
     pub challenge: &'a [u8],
     /// Allow-listed Android package names.
     pub package_names: &'a [String],
-    /// SHA-256 digest of the Play Store signing certificate.
-    pub playstore_digest: &'a [u8; 32],
-    /// SHA-256 digest of the website/vanilla-APK signing certificate.
-    pub website_digest: &'a [u8; 32],
+    /// SHA-256 digests of the Play App Signing certificates.
+    pub playstore_digests: &'a [[u8; 32]],
+    /// SHA-256 digests of the website/vanilla-APK signing certificates.
+    pub website_digests: &'a [[u8; 32]],
     /// Trusted root certificates (DER); production passes [`google_roots_der`].
     pub trusted_roots_der: &'a [Vec<u8>],
     /// Trusted `SelfSigned` verified-boot key fingerprints (lowercase hex).
@@ -296,8 +296,11 @@ fn check_policy(
             description.signing_digests.len()
         )));
     };
-    if signing_digest.as_slice() == params.playstore_digest
-        || signing_digest.as_slice() == params.website_digest
+    if params
+        .playstore_digests
+        .iter()
+        .chain(params.website_digests)
+        .any(|d| d == signing_digest.as_slice())
     {
         Ok(())
     } else {
@@ -431,8 +434,8 @@ mod tests {
             VerifyParams {
                 challenge: &fixture.challenge,
                 package_names: &fixture.packages,
-                playstore_digest: &self.playstore,
-                website_digest: &self.website,
+                playstore_digests: std::slice::from_ref(&self.playstore),
+                website_digests: std::slice::from_ref(&self.website),
                 trusted_roots_der: &self.roots,
                 trusted_verified_boot_keys: GRAPHENEOS_VERIFIED_BOOT_KEYS,
                 revoked_serials: &self.revoked,
@@ -465,6 +468,28 @@ mod tests {
         input.playstore = digest(DEBUG_NIGHTLY_DIGEST);
         input.website = digest(PLAY_STORE_DIGEST);
         verify_chain(&fixture.chain, &input.params(&fixture)).expect("valid chain");
+    }
+
+    #[test]
+    fn any_configured_digest_in_either_list_is_accepted() {
+        // The Pixel capture attests DEBUG_NIGHTLY_DIGEST. It passes when it is
+        // one of several Play digests, or one of several website digests.
+        let fixture = google_pixel();
+        let input = ParamsInput::new();
+        let attested = digest(DEBUG_NIGHTLY_DIGEST);
+        let other = [0x66u8; 32];
+        let lists: [[[u8; 32]; 2]; 2] = [[other, attested], [attested, other]];
+        for list in &lists {
+            let mut params = input.params(&fixture);
+            params.playstore_digests = list;
+            params.website_digests = std::slice::from_ref(&other);
+            verify_chain(&fixture.chain, &params).expect("attested digest is a Play digest");
+
+            let mut params = input.params(&fixture);
+            params.playstore_digests = std::slice::from_ref(&other);
+            params.website_digests = list;
+            verify_chain(&fixture.chain, &params).expect("attested digest is a website digest");
+        }
     }
 
     #[test]
@@ -626,8 +651,8 @@ mod tests {
         let params = VerifyParams {
             challenge: &challenge,
             package_names: &packages,
-            playstore_digest: &input.playstore,
-            website_digest: &input.website,
+            playstore_digests: std::slice::from_ref(&input.playstore),
+            website_digests: std::slice::from_ref(&input.website),
             trusted_roots_der: &input.roots,
             trusted_verified_boot_keys: &[],
             revoked_serials: &input.revoked,
@@ -705,8 +730,8 @@ mod tests {
         let params = VerifyParams {
             challenge: &challenge,
             package_names: &packages,
-            playstore_digest: &input.playstore,
-            website_digest: &input.website,
+            playstore_digests: std::slice::from_ref(&input.playstore),
+            website_digests: std::slice::from_ref(&input.website),
             trusted_roots_der: &input.roots,
             // Even an explicitly trusted SelfSigned entry must not resurrect a
             // denylisted key: the denylist wins over the allowlist.
