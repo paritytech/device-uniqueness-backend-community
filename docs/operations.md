@@ -1051,6 +1051,69 @@ automatically. `https://<domain>/docs` serves `docs/api-reference/` mounted from
 the checkout; a pull updates the files, but recreate the edge project if the
 mount looks stale.
 
+## TURN proof issuance capacity
+
+Only matters with `TURN_PROOF_ENABLED=true`. Every
+`POST /api/v1/turn/issue-with-proof` costs one ring-VRF verification, and that
+verification is the route's whole CPU cost. Players' apps refresh credentials
+together — when they learn of a game, then 10 and 3 minutes before it — so the
+route sees its load as a burst of one request per player within a few seconds.
+
+Measure what one core verifies on the hardware you deploy to, under the CPU
+quota the pods get:
+
+```bash
+cargo build --release -p turn --example verify_throughput
+systemd-run --user --scope -p CPUQuota=20% \
+  ./target/release/examples/verify_throughput --domain 11 --iterations 100
+```
+
+On a recent x86 laptop core one verification takes 4 to 7 ms (140 to 240 per
+second per core). Domains 11 to 16 cost within 15% of each other, and the
+ring's member count does not matter (`--members 10000` costs the same as 8). A
+0.2-CPU quota serves 30 to 50 per second. The cores a burst needs are
+`requests / seconds / per-core rate` across all `turn-api` replicas: 5,000
+players in 5 s is 1,000 verifications a second, about 5 to 7 full cores, while
+two 0.2-CPU pods serve 60 to 100. An autoscaler cannot react inside a 5 s
+burst, so provision for the largest game ahead of it.
+
+To check a deployment shape end to end, `proof_load` runs real `turn` servers
+under a CPU quota and fires players at `issue-with-proof` with the shipping
+app's retry policy (3 tries, 1 s and 2 s apart, 5 s timeout), then counts the
+players left without credentials. The header of
+`crates/turn/examples/proof_load.rs` shows how to start it. With 10,000 players
+arriving at once on the laptop above:
+
+| Servers | Queue | Players without credentials |
+|---|---|---|
+| 2 × 0.2 CPU | 50 ms, 64 waiters | 98.7% |
+| 2 × 0.2 CPU | 3 s, 1024 waiters (default) | 92.1% |
+| 4 × 1 CPU | default | 27.7% |
+| 8 × 1 CPU | 50 ms, 64 waiters | 70.7% |
+| 6 × 1 CPU | default | 0.04% |
+| 8 × 1 CPU | default | 0% |
+
+Neither change is enough alone: the queue turns capacity into served players,
+and the capacity has to be there. Server cores may be slower than a laptop's,
+so measure on the deployed hardware and leave margin.
+
+Three settings shape the queue, per process:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TURN_PROOF_CONCURRENCY` | `auto` | Verifications run at once. `auto` is the CPUs the process may use minus one, floor one — a 0.2-CPU pod gets 1. Set it to the pod's CPU limit. |
+| `TURN_PROOF_MAX_WAIT_MS` | `3000` | How long a request queues for a slot before 503. Must be under the clients' 5 s fetch timeout (5000 or more is refused at boot); leave margin, since the verification runs after the wait. |
+| `TURN_PROOF_MAX_WAITERS` | `1024` | How many requests may queue. One arriving with the queue full gets 503 at once. Size it to what the process verifies within the wait (rate × wait); a deeper queue only makes callers wait out the timeout. |
+
+Saturation is visible without the logs: `dub_turn_proof_busy_total{reason}`
+counts requests turned away (`queue_full` or `wait_timeout`),
+`dub_turn_proof_wait_seconds` is how long served requests queued, and
+`dub_turn_proof_verify_seconds` is the measured verification cost in production,
+which is the per-core rate to size with. While requests are being turned away
+the process also logs `proof verification saturated; answering 503` at `warn`,
+at most once every 5 s, with the number turned away for each reason since the
+last line (`queue_full`, `wait_timeout`).
+
 ## Proof-of-compute gate on public search
 
 Off by default. When on, `GET /api/v1/usernames/search` needs **either** a valid
@@ -1116,6 +1179,7 @@ you expect.
 | A username appeared in search and then vanished | Expected, and rare: a speculative row whose block was discarded at the tip. `dub_indexer_speculative_retracted_total` counts them. It re-appears once the registration lands on the canonical chain — usually, but not always: the registration is re-submitted against a chain where the name may since have been taken, and a name is owned by one account forever. If the rate is high, the endpoint's fork rate is high — check `dub_chain_finality_trail_blocks`, or set `SPECULATIVE_INDEXING_ENABLED=false` to serve finalized state only. `dub_indexer_speculative_failed_total` climbing instead means the window could not be read at all; the finalized projection is unaffected, but nothing is being admitted early. |
 | `unfinalized window too wide; admitting nothing new` | The best head has run more than `MAX_SPECULATIVE_WINDOW` (64) blocks ahead of finality, so the chain's finality is stalled rather than merely trailing. The indexer stops admitting new speculative rows and search goes back to finalized-only latency for anything new — but rows already held are still re-checked against the best head every pass, so nothing gets stranded for the length of the stall. Investigate finality on the chain, not the indexer. `dub_indexer_speculative_stood_down_total` counts it. |
 | `turn-api` exits: `TURN_PROOF_PRODUCTS: must list at least one product id` | The proof route is enabled with no accepted product. Every proof is made under a product-scoped context, so the list is required — set it, or turn the feature off. |
+| `/api/v1/turn/issue-with-proof` returns 503 `All verification slots are busy.` | The proof route ran out of verification capacity: every slot stayed busy for `TURN_PROOF_MAX_WAIT_MS`, or the queue already held `TURN_PROOF_MAX_WAITERS`. `dub_turn_proof_busy_total{reason}` says which, and so does the `proof verification saturated` `warn` line, which counts each reason apart. Add CPU or replicas and raise `TURN_PROOF_CONCURRENCY` to match — see [TURN proof issuance capacity](#turn-proof-issuance-capacity). A 503 `ring roots not yet available` instead means no root snapshot has loaded (`proof ring roots not loaded` in the log). |
 | `/api/v1/turn/issue` returns 503 | Only possible on `TURN_PROVIDER=cloudflare`: Cloudflare could not issue *and* no cached credential is usable. Two distinct log lines say which. `cloudflare rejected TURN issuance` (`error`) is Cloudflare answering 4xx — a wrong, revoked or mis-scoped `TURN_API_TOKEN`, or a `TURN_KEY_ID` it cannot mint against; that answer is never absorbed by the cache, so it surfaces on the first request rather than when the cache runs out. `cloudflare unreachable` is the transient path: a `warn` means callers are being served the cached credential, an `error` means there is nothing left to serve. The 503 does not consume the caller's rate-limit slot. `turn-api` is stateless, so `readyz` never gates on this. |
 | TURN 201s minted but the relay rejects the credentials | `TURN_PROVIDER=coturn` only: `TURN_SECRET` or `TURN_AUTH_ALGORITHM` has drifted from the relay's config. They must match exactly; rotate together. `turn-api` computes locally and cannot detect this, so `readyz` never gates on it either. |
 | `turn-api` exits: `TURN_SECRET is set but the provider is cloudflare` | A relay deployment upgraded without naming its provider. Set `TURN_PROVIDER=coturn` to keep the relay, or remove `TURN_SECRET` to move to Cloudflare. Deliberately fatal: booting on Cloudflare defaults would fail at request time instead. |

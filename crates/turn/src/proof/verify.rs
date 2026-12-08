@@ -56,14 +56,17 @@ pub async fn verify(
             .ok_or(VerifyError::Rejected)?;
 
         let _permit = permit;
-        BandersnatchVrfVerifiable::validate(
+        let started = std::time::Instant::now();
+        let alias = BandersnatchVrfVerifiable::validate(
             snapshot.domain,
             &proof,
             &root.members,
             &context,
             &message,
-        )
-        .map_err(|_| VerifyError::Rejected)
+        );
+        metrics::histogram!("dub_turn_proof_verify_seconds")
+            .record(started.elapsed().as_secs_f64());
+        alias.map_err(|_| VerifyError::Rejected)
     })
     .await;
     match result {

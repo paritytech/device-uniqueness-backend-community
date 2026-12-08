@@ -6,7 +6,7 @@ use axum::http::StatusCode;
 use axum::Json;
 
 use super::error::{AppError, AppResult};
-use super::state::{AppState, PERMIT_WAIT};
+use super::state::{AppState, BusyReason};
 use crate::proof::message::FreshnessError;
 use crate::proof::roots::PersonhoodCollection;
 use crate::proof::verify::{self, VerifyError};
@@ -67,8 +67,8 @@ this deployment still holds (deliberately unspecific)."),
         (status = 429, description = "This person's redemption limit was exceeded (with \
 `Retry-After`)."),
         (status = 503, description = "Verification unavailable: no ring-root snapshot yet (chain \
-unreachable since boot), the bounded waiter queue is full, or all verification slots remained busy \
-for the bounded wait. Also returned when the proof verified but the credential provider could not \
+unreachable since boot), the queue for a verification slot is full, or every slot stayed busy for \
+`TURN_PROOF_MAX_WAIT_MS`. Also returned when the proof verified but the credential provider could not \
 issue and no cached credential was usable, which only the Cloudflare provider can do. Saturation and \
 provider responses include `Retry-After`."),
     )
@@ -120,17 +120,23 @@ pub(crate) async fn issue_with_proof(
     let permit = match proof_state.permits.clone().try_acquire_owned() {
         Ok(permit) => permit,
         Err(_) => {
-            let waiter = proof_state
-                .waiters
-                .clone()
-                .try_acquire_owned()
-                .map_err(|_| AppError::ProofBusy)?;
-            let permit =
-                tokio::time::timeout(PERMIT_WAIT, proof_state.permits.clone().acquire_owned())
-                    .await
-                    .map_err(|_| AppError::ProofBusy)?
-                    .map_err(|_| AppError::ProofInternal)?;
+            let Ok(waiter) = proof_state.waiters.clone().try_acquire_owned() else {
+                return Err(proof_state.busy(BusyReason::QueueFull));
+            };
+            let queued_at = std::time::Instant::now();
+            let permit = match tokio::time::timeout(
+                proof_state.max_wait,
+                proof_state.permits.clone().acquire_owned(),
+            )
+            .await
+            {
+                Ok(Ok(permit)) => permit,
+                Ok(Err(_)) => return Err(AppError::ProofInternal),
+                Err(_) => return Err(proof_state.busy(BusyReason::WaitTimeout)),
+            };
             drop(waiter);
+            metrics::histogram!("dub_turn_proof_wait_seconds")
+                .record(queued_at.elapsed().as_secs_f64());
             permit
         }
     };

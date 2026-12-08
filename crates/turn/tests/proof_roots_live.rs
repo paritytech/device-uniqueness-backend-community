@@ -50,6 +50,8 @@ async fn people_lite_root_refresh() {
             rpc_url,
             contexts: Default::default(),
             concurrency: 1,
+            max_wait: Duration::from_millis(50),
+            max_waiters: 4,
         }),
     });
     let roots = state
