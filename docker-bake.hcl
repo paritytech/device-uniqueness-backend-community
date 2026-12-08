@@ -24,13 +24,6 @@ variable "IMAGE_TAG" {
   default = "local"
 }
 
-# The People runtime the image targets: testnet or polkadot. Baked into
-# the binary (vendored metadata, invite-tickets roles), so give images for
-# different networks different tags.
-variable "DUB_NETWORK" {
-  default = "testnet"
-}
-
 # The commit `/api/v1/version` reports. `.git` is not in the build context, so
 # CI sets this from its checkout; empty, the binary reports `null`.
 variable "DUB_GIT_COMMIT" {
@@ -76,7 +69,7 @@ function "cache_to" {
 target "_common" {
   context    = "."
   dockerfile = "Dockerfile"
-  args       = { DUB_NETWORK = DUB_NETWORK, DUB_GIT_COMMIT = DUB_GIT_COMMIT }
+  args       = { DUB_GIT_COMMIT = DUB_GIT_COMMIT }
   cache-from = cache_from()
   cache-to   = cache_to()
 }

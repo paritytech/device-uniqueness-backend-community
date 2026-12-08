@@ -318,8 +318,6 @@ mod tests {
             chain_types::contract::check_all(&fixture.metadata(), &PEOPLE_CONTRACTS)
                 .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
         }
-        chain_types::contract::check_all(&chain_types::metadata_arc(), &PEOPLE_CONTRACTS)
-            .unwrap_or_else(|error| panic!("vendored: {error}"));
     }
 
     #[test]
@@ -328,11 +326,6 @@ mod tests {
             chain_types::contract::check_all(&fixture.metadata(), &ASSET_HUB_CONTRACTS)
                 .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
         }
-        chain_types::contract::check_all(
-            &chain_types::asset_hub::metadata_arc(),
-            &ASSET_HUB_CONTRACTS,
-        )
-        .unwrap_or_else(|error| panic!("vendored: {error}"));
     }
 
     /// The type checks refuse a runtime whose items the code would read with

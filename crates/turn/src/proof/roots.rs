@@ -400,9 +400,6 @@ mod contract_tests {
                 .check(&fixture.metadata())
                 .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
         }
-        CONTRACT
-            .check(&chain_types::metadata_arc())
-            .unwrap_or_else(|error| panic!("vendored: {error}"));
     }
 
     /// The type check refuses a runtime whose `Members::Collections` the

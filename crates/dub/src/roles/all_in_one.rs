@@ -57,7 +57,6 @@ pub async fn run() -> anyhow::Result<()> {
     let bind_addr = attestation_config.bind_addr;
     tracing::info!(
         bind = %bind_addr,
-        network = env!("DUB_NETWORK"),
         invite_tickets = invite_config.is_some(),
         "starting all-in-one: every surface, one port"
     );
@@ -97,6 +96,7 @@ pub async fn run() -> anyhow::Result<()> {
         attestation_config.jwt_secret.expose_secret(),
         attestation_config.jwt_issuer.clone(),
     );
+    let people = attestation_chain.online().clone();
     let attestation_state = device_attestation::AppState::new(
         attestation_pool.clone(),
         attestation_chain.clone(),
@@ -139,7 +139,7 @@ pub async fn run() -> anyhow::Result<()> {
     let app = http_common::layers::standard_layers(
         Router::new()
             .merge(health_router().with_state(health))
-            .merge(crate::version::router())
+            .merge(crate::version::router(Some(people)))
             // The edge file-serves this from the same committed artifact; with
             // no edge in front, the process serves it itself.
             .nest_service("/docs", ServeDir::new(docs_root()))

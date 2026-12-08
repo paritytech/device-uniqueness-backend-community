@@ -14,13 +14,6 @@ global:
   # Names the environment. Stamped on every object as a label; any string.
   envId: ""
 
-  # The network the image was built for — DUB_NETWORK at build time: `testnet`
-  # or `polkadot`. It decides which roles exist in the image: a `polkadot`
-  # build has no invite-tickets roles, and the chart refuses to render either
-  # invite-tickets workload against it. Must match the image tag you deploy
-  # (release images are `<tag>-<network>`).
-  network: testnet
-
   # Namespace holding a shared notify-relay, for environments that do not
   # deploy their own. TURN is per-environment because proof verification pins
   # one People Chain RPC and genesis. Empty = this environment runs notify.

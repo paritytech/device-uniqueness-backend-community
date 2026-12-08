@@ -2,29 +2,29 @@
 # becomes a given service through its `--role` argument. Every image this
 # repository publishes comes from here; release.yml only consumes the result.
 #
-# One build graph, four lanes. `plan` reads the event and decides which networks
-# and architectures to build, under which tag, and whether to push; `build` runs
-# every network × architecture combination on a native runner and pushes by
-# digest; `manifest` joins each network's digests into its tag and inspects
-# what was published.
+# One build graph, four lanes. `plan` reads the event and decides which
+# architectures to build, under which tags, and whether to push; `build` runs
+# each architecture on a native runner and pushes by digest; `manifest` joins
+# the digests into the tagged image and inspects what was published. The image
+# is the same for every network: the chain endpoints a deployment sets pick it.
 #
-#   pull_request  →  build testnet/amd64, push nothing. A fork or an untrusted
-#                    branch cannot publish.
-#   push main     →  the COMMIT image, `YYYYMMDD-HHMMSS-<shortsha>`, testnet,
+#   pull_request  →  build amd64, push nothing. A fork or an untrusted branch
+#                    cannot publish.
+#   push main     →  the COMMIT image, `YYYYMMDD-HHMMSS-<shortsha>`,
 #                    amd64 + arm64. Kargo picks the image to promote with a lexical
 #                    sort over that shape, so an unordered tag such as `<sha>`
 #                    or `latest` leaves "newest build" undefined. The timestamp
 #                    is the commit date, not the run clock, so re-running an
 #                    old commit reproduces its tag instead of minting one that
 #                    sorts ahead of everything built since.
-#   push tag v*   →  the RELEASE images, `<tag>-<network>` for both networks,
-#                    amd64 + arm64. release.yml pins the compose bundle to them
-#                    when they are pullable, so let this run finish before
-#                    dispatching the release. One image per network: an
-#                    image carries a binary built for one runtime, so a bare
-#                    `<tag>` could only be one of them and nothing in the
-#                    manifest would say which.
-#   dispatch      →  any ref, either network, amd64 + arm64, under a tag of the
+#   push tag v*   →  the RELEASE image, `<tag>`, amd64 + arm64. release.yml
+#                    pins the compose bundle to it when it is pullable, so let
+#                    this run finish before dispatching the release. The same
+#                    manifest is also tagged `<tag>-testnet` and
+#                    `<tag>-polkadot`, the names releases had while each
+#                    network had its own image, so a deployment pinned to one
+#                    keeps pulling; those names will be dropped.
+#   dispatch      →  any ref, amd64 + arm64, under a tag of the
 #                    operator's choosing. It may NOT use the commit-image
 #                    shape: that is what Kargo promotes, and a branch build
 #                    sorting ahead of main would be deployed as if it were main.
@@ -49,12 +49,6 @@ on:
           dispatched from.
         required: false
         type: string
-      network:
-        description: The People runtime the image is built for (DUB_NETWORK).
-        required: false
-        type: choice
-        default: testnet
-        options: [testnet, polkadot]
 
 concurrency:
   # Supersede an older run on the same pull request. Never cancel a main or tag
@@ -73,10 +67,11 @@ jobs:
       lane: ${{ steps.plan.outputs.lane }}
       repo: ${{ steps.plan.outputs.repo }}
       tag: ${{ steps.plan.outputs.tag }}
+      # Space-separated; the release lane's transitional per-network names.
+      aliases: ${{ steps.plan.outputs.aliases }}
       push: ${{ steps.plan.outputs.push }}
       cache_to: ${{ steps.plan.outputs.cache_to }}
-      # JSON arrays; `build` runs their cross product.
-      networks: ${{ steps.plan.outputs.networks }}
+      # JSON array; `build` runs one job per entry.
       archs: ${{ steps.plan.outputs.archs }}
     steps:
       - uses: actions/checkout@v7
@@ -95,7 +90,6 @@ jobs:
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
           REQUESTED_TAG: ${{ inputs.tag }}
-          REQUESTED_NETWORK: ${{ inputs.network }}
         run: |
           repo="${MIRROR:-docker.io/paritytech/device-uniqueness-backend}"
           commit_shape='^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$'
@@ -115,7 +109,7 @@ jobs:
 
           push=true
           cache_to=false
-          networks='["testnet"]'
+          aliases=''
           archs='["amd64","arm64"]'
           case "$lane" in
             pr|commit)
@@ -143,7 +137,7 @@ jobs:
                 echo "::error::git tag '$tag' is not a valid image tag"
                 exit 1
               }
-              networks='["testnet","polkadot"]'
+              aliases="$tag-testnet $tag-polkadot"
               ;;
             dispatch)
               tag="$REQUESTED_TAG"
@@ -162,9 +156,6 @@ jobs:
                   echo "::error::'$tag' would overwrite a build cache ref"
                   exit 1 ;;
               esac
-              # A `choice` input: GitHub already restricted it to the options,
-              # and the default is testnet.
-              networks="[\"${REQUESTED_NETWORK:-testnet}\"]"
               ;;
           esac
 
@@ -174,12 +165,12 @@ jobs:
             echo "tag=$tag"
             echo "push=$push"
             echo "cache_to=$cache_to"
-            echo "networks=$networks"
+            echo "aliases=$aliases"
             echo "archs=$archs"
           } >> "$GITHUB_OUTPUT"
-          echo "lane=$lane repo=$repo tag=$tag push=$push networks=$networks archs=$archs"
+          echo "lane=$lane repo=$repo tag=$tag aliases=$aliases push=$push archs=$archs"
 
-  # One job per network × architecture. Pushing lanes push by digest only (no
+  # One job per architecture. Pushing lanes push by digest only (no
   # tag); `manifest` joins the digests into the tagged image. The pull-request
   # lane builds the same way and keeps the result in the builder.
   build:
@@ -187,7 +178,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        network: ${{ fromJSON(needs.plan.outputs.networks) }}
         arch: ${{ fromJSON(needs.plan.outputs.archs) }}
     # Native runners: QEMU emulation took over an hour for arm64 alone.
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
@@ -195,8 +185,6 @@ jobs:
       contents: read
     env:
       IMAGE_REPO: ${{ needs.plan.outputs.repo }}
-      # Baked into the binary (vendored metadata, invite-tickets roles).
-      DUB_NETWORK: ${{ matrix.network }}
       PLATFORM: linux/${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v7
@@ -227,14 +215,14 @@ jobs:
           password: ${{ secrets.DOCKERHUB_PASSWORD }}
 
       # Reads the cache anonymously. The Docker Hub repository is public, so a
-      # pull request needs no credential. One cache ref per network and arch:
-      # those builds share no compiled layer, so a shared ref would have each
-      # evict the other's.
+      # pull request needs no credential. One cache ref per arch: those builds
+      # share no compiled layer, so a shared ref would have each evict the
+      # other's.
       - name: Build
         if: needs.plan.outputs.push != 'true'
         env:
           IMAGE_TAG: ${{ needs.plan.outputs.tag }}
-          CACHE_FROM: ${{ needs.plan.outputs.repo }}:buildcache-main-${{ matrix.network }}-${{ matrix.arch }}
+          CACHE_FROM: ${{ needs.plan.outputs.repo }}:buildcache-main-${{ matrix.arch }}
         run: docker buildx bake all --set "*.platform=$PLATFORM"
 
       - name: Build and push by digest
@@ -244,8 +232,8 @@ jobs:
           # buildkit refuses to push a tagged ref by digest, so this cannot be a
           # `--set "*.output=..."` override — the tags would still be there.
           PUSH_BY_DIGEST: "true"
-          CACHE_FROM: ${{ needs.plan.outputs.repo }}:buildcache-main-${{ matrix.network }}-${{ matrix.arch }}
-          CACHE_TO: ${{ needs.plan.outputs.cache_to == 'true' && format('{0}:buildcache-main-{1}-{2}', needs.plan.outputs.repo, matrix.network, matrix.arch) || '' }}
+          CACHE_FROM: ${{ needs.plan.outputs.repo }}:buildcache-main-${{ matrix.arch }}
+          CACHE_TO: ${{ needs.plan.outputs.cache_to == 'true' && format('{0}:buildcache-main-{1}', needs.plan.outputs.repo, matrix.arch) || '' }}
         run: |
           docker buildx bake all \
             --set "*.platform=$PLATFORM" \
@@ -269,38 +257,32 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: needs.plan.outputs.push == 'true'
         with:
-          name: digests-${{ matrix.network }}-${{ matrix.arch }}
+          name: digests-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
 
-  # Joins each network's per-arch digests into one tagged manifest list, so a
-  # tag serves every architecture it was built for and Docker picks the right
-  # one per host. Then reads the image that was published, not the Dockerfile.
+  # Joins the per-arch digests into one tagged manifest list, so a tag serves
+  # every architecture it was built for and Docker picks the right one per
+  # host. Then reads the image that was published, not the Dockerfile.
   manifest:
     needs: [plan, build]
     if: needs.plan.outputs.push == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        network: ${{ fromJSON(needs.plan.outputs.networks) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
     env:
       IMAGE_REPO: ${{ needs.plan.outputs.repo }}
-      # Only the release lane suffixes the network: the other lanes build one
-      # network, and the commit image must keep its exact shape.
-      REF: ${{ needs.plan.outputs.repo }}:${{ needs.plan.outputs.tag }}${{ needs.plan.outputs.lane == 'release' && format('-{0}', matrix.network) || '' }}
+      REF: ${{ needs.plan.outputs.repo }}:${{ needs.plan.outputs.tag }}
+      ALIASES: ${{ needs.plan.outputs.aliases }}
       ARCHS: ${{ needs.plan.outputs.archs }}
-      NETWORK: ${{ matrix.network }}
     # No checkout: every step works out of the downloaded digests or against
     # the registry.
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: ${{ runner.temp }}/digests
-          pattern: digests-${{ matrix.network }}-*
+          pattern: digests-*
           merge-multiple: true
 
       - uses: docker/login-action@v4
@@ -313,6 +295,9 @@ jobs:
         working-directory: ${{ runner.temp }}/digests
         run: |
           args=(-t "$REF")
+          for alias in $ALIASES; do
+            args+=(-t "$IMAGE_REPO:$alias")
+          done
           count=0
           for arch_file in *.txt; do
             digest="$(cat "$arch_file")"
@@ -322,7 +307,7 @@ jobs:
           done
           expected="$(jq length <<<"$ARCHS")"
           [ "$count" -eq "$expected" ] ||
-            { echo "::error::expected $expected per-arch digests for $NETWORK, got $count"; exit 1; }
+            { echo "::error::expected $expected per-arch digests, got $count"; exit 1; }
           docker buildx imagetools create "${args[@]}"
 
       - name: Verify the image has every architecture it was built for
@@ -336,9 +321,9 @@ jobs:
           done
 
       # What shipped, not what the Dockerfile says: one binary, a `dub`
-      # entrypoint, no CMD that would default to a role, and the role set of the
-      # network this image was built for. Starting a role would block on a
-      # database or chain RPC, so the checks stop at the binary's own flags.
+      # entrypoint, no CMD that would default to a role, and all eight roles.
+      # Starting a role would block on a database or chain RPC, so the checks
+      # stop at the binary's own flags.
       - name: Verify the published image
         run: |
           docker pull --quiet "$REF"
@@ -352,19 +337,23 @@ jobs:
           [ -z "$shipped_cmd" ] ||
             { echo "::error::$REF ships CMD '$shipped_cmd'; it must not default to a role"; exit 1; }
 
-          # testnet carries the invite-tickets roles, polkadot does not.
-          case "$NETWORK" in
-            testnet)  expected=8 ;;
-            polkadot) expected=6 ;;
-            *) echo "::error::unknown network '$NETWORK'"; exit 1 ;;
-          esac
+          expected=8
           roles="$(docker run --rm "$REF" --list-roles)"
           count="$(echo "$roles" | wc -l)"
           [ "$count" -eq "$expected" ] ||
-            { echo "::error::$REF lists $count roles, expected $expected for $NETWORK:"; echo "$roles"; exit 1; }
+            { echo "::error::$REF lists $count roles, expected $expected:"; echo "$roles"; exit 1; }
           # An argument-less container must fail, not serve.
           ! docker run --rm "$REF" >/dev/null 2>&1 ||
             { echo "::error::$REF starts with no arguments; it must exit non-zero listing the roles"; exit 1; }
 
           echo "$REF: one binary, no default role, $count roles"
-          echo "published \`$REF\` ($(jq -r 'map("linux/" + .) | join(", ")' <<<"$ARCHS"), DUB_NETWORK=$NETWORK)" >> "$GITHUB_STEP_SUMMARY"
+          echo "published \`$REF\` ($(jq -r 'map("linux/" + .) | join(", ")' <<<"$ARCHS"))" >> "$GITHUB_STEP_SUMMARY"
+          for alias in $ALIASES; do
+            # Same manifest under the transitional name: compare digests, so a
+            # stale alias cannot pass.
+            want="$(docker buildx imagetools inspect "$REF" --format '{{.Manifest.Digest}}')"
+            got="$(docker buildx imagetools inspect "$IMAGE_REPO:$alias" --format '{{.Manifest.Digest}}')"
+            [ "$want" = "$got" ] ||
+              { echo "::error::$IMAGE_REPO:$alias is $got, not $REF ($want)"; exit 1; }
+            echo "also tagged \`$IMAGE_REPO:$alias\`" >> "$GITHUB_STEP_SUMMARY"
+          done

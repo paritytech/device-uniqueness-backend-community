@@ -1,5 +1,5 @@
 # EXAMPLE environment overlay — the SMALL topology: four workloads instead of
-# eight (two on a `polkadot` build).
+# eight (three on polkadot-test).
 #
 # One `all-in-one` process serves all five HTTP surfaces on one port, with the
 # route table compiled in; the single-instance workers stay separate, because
@@ -26,7 +26,6 @@
 
 global:
   envId: TODO-env-id
-  network: testnet
 
   # Required. Absent by default, so this topology cannot be inherited by copying
   # another values file: the chart refuses to render without it.
@@ -44,7 +43,7 @@ global:
     ATTESTER_ACCOUNT: TODO-attester-ss58
     JWT_ED25519_PUBLIC_KEY: TODO-0x-ed25519-public-key
   inviters:
-    invite: TODO-inviter-ss58   # owns its own nonce lane; testnet only
+    invite: TODO-inviter-ss58   # owns its own nonce lane; not on polkadot-test
 
 workloads:
   # The merged HTTP tier.
@@ -69,8 +68,8 @@ workloads:
   notify-relay:
     enabled: false
 
-  # The workers are unchanged — they belong to BOTH topologies. On a `polkadot`
-  # build also disable invite-tickets-pool, and drop all-in-one's
+  # The workers are unchanged — they belong to BOTH topologies. On polkadot-test,
+  # whose People runtime has no ProofOfInk, also disable invite-tickets-pool, and drop all-in-one's
   # INVITE_TICKETS_DATABASE_URL from `secrets` below: without it, all-in-one
   # does not mount invite-tickets.
 

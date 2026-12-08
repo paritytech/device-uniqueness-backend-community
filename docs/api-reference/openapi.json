@@ -1111,7 +1111,7 @@
                 "example": {
                   "version": "0.10.0",
                   "commit": "7ae2f64d0c3e4b5a8f9e1d2c3b4a5f6e7d8c9b0a",
-                  "network": "testnet"
+                  "network": "next-people-paseo"
                 }
               }
             }
@@ -1975,7 +1975,7 @@
       },
       "BuildInfo": {
         "type": "object",
-        "description": "Build of the serving process, fixed at compile time.",
+        "description": "Build of the serving process, and the People runtime it serves.",
         "required": [
           "version",
           "commit",
@@ -1994,8 +1994,11 @@
             "description": "Git commit the binary was built from; `null` when the build did not set\n`DUB_GIT_COMMIT`."
           },
           "network": {
-            "type": "string",
-            "description": "People runtime the build targets: `testnet` or `polkadot`."
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`spec_name` of the People runtime this process is connected to, read\nfrom the chain on each request: `next-people-paseo` or\n`people-polkadot` today. `null` for a role with no People connection,\nor while the chain cannot be read."
           }
         }
       }

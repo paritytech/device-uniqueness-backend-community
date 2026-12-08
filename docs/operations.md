@@ -48,10 +48,10 @@ it and a "simplification" here is a real downgrade:
 - Each chain-submitting worker holds only its own signing secret: the invite
   inviter SURI lives only in `invite-tickets-pool`.
 
-> The `invite-tickets` services exist only on a `testnet` build — see
-> [Choosing a network](#choosing-a-network). On `polkadot`, ignore every mention
-> of them here; that image has no such roles, and `all-in-one` serves no claims
-> unless `INVITE_TICKETS_DATABASE_URL` is set.
+> The `invite-tickets` services run only where the People runtime has
+> `ProofOfInk` — see [Choosing a network](#choosing-a-network). On
+> polkadot-test, ignore every mention of them here; `all-in-one` serves no
+> claims unless `INVITE_TICKETS_DATABASE_URL` is set.
 - `turn-api` additionally holds whichever credential secret its `TURN_PROVIDER`
   selects — `TURN_API_TOKEN` (Cloudflare) or `TURN_SECRET` (a coturn relay) —
   and never both. No other service sees either. `TURN_KEY_ID` and the other
@@ -65,12 +65,12 @@ key. `scripts/verify_compose_boundaries.sh` asserts this, and runs in CI.
 
 ### Nonce lanes
 
-`device-attestation-chain-writer` submits as the attester authority, and on a
-`testnet` build `invite-tickets-pool` also submits, as "an inviter". **No two
+`device-attestation-chain-writer` submits as the attester authority, and where
+invite-tickets runs `invite-tickets-pool` also submits, as "an inviter". **No two
 submitters may sign as the same account** — two independent submitters on one
 account race nonces. Give each its own account; separate proxy delegates of one
-cold primary works well. (On `polkadot` there is one submitter, so this is one
-account.)
+cold primary works well. (On polkadot-test there is one submitter, so this is
+one account.)
 
 ---
 
@@ -132,8 +132,7 @@ The values you must decide, at minimum:
 
 | Variable | What it is |
 | --- | --- |
-| `DUB_NETWORK` | Which People runtime this build targets — `testnet` or `polkadot`. **Read when the image is built, not when it runs**; see [Choosing a network](#choosing-a-network) directly below. |
-| `COMPOSE_PROFILES` | `invite-tickets` on `testnet`; **empty** on `polkadot`, whose image has no such roles. |
+| `COMPOSE_PROFILES` | `invite-tickets` on paseo-next-v2 and previewnet; **empty** on polkadot-test, whose People runtime has no `ProofOfInk`. See [Choosing a network](#choosing-a-network) directly below. |
 | `ENV_ID` | This environment's name; suffixes every network alias. |
 | `PEOPLE_RPC_URL` | People Chain RPC. **Required**, with no built-in default: every role that reaches the chain refuses to boot without it. Must be a **full** node serving the legacy `state_queryStorageAt` — see the availability failure mode below. |
 | `ASSET_HUB_RPC_URL` | Asset Hub RPC. **Required**, with no built-in default, by `device-attestation-api` (reads `LiteLabelOwner` for availability and the digit choice), the writer (submits `reserve_name`) and `username-indexer` (projects `DotnsGateway::AccountNames`; it has no `PEOPLE_RPC_URL`). Same `state_queryStorageAt` requirement. **Must name the same network as `PEOPLE_RPC_URL`** — a split pair claims labels on the wrong chain, unrecoverably. |
@@ -142,7 +141,7 @@ The values you must decide, at minimum:
 | `CHAIN_WRITER_SIGNER_SURI` | The writer's signing key; must be an authorized attester or its proxy, and funded. |
 | `JWT_ED25519_SECRET` | 32 bytes. `device-attestation-api` only. **Required**, no default; published dev seeds are refused. |
 | `JWT_ED25519_PUBLIC_KEY` or `JWT_JWKS_JSON` | The verify-only half, for the other services. **Required**, no default; the published dev key is refused on both. |
-| `INVITE_INVITER_SIGNER_SURI` | `testnet` only: the invite pool's own account — **not** the writer's. Unused on `polkadot`. |
+| `INVITE_INVITER_SIGNER_SURI` | The invite pool's own account — **not** the writer's. Unused on polkadot-test. |
 | `TURN_PROVIDER` | `cloudflare` (the code default) or `coturn`. Picks which of the two rows below is required. `.env.example` selects `coturn`, because that provider needs no account anywhere and so lets the quickstart stack boot offline. |
 | `TURN_API_TOKEN` + `TURN_KEY_ID` | `cloudflare` only. The token is the secret; the key id is not, but both are `turn-api` only — and `verify_compose_boundaries.sh` fails if either appears on another service. |
 | `TURN_SECRET` + `TURN_REALM` + `ICE_SERVERS` | `coturn` only, all three required. `TURN_SECRET` has no default, and the old published placeholders are refused. The secret and algorithm must match your relay's `--use-auth-secret` config exactly, and `ICE_SERVERS` must name at least one relay: nothing upstream supplies it on this provider, so an empty list would mint credentials with nothing to use them against. |
@@ -158,51 +157,36 @@ and the service refuses to start, naming it. The release bundle's
 
 ### Choosing a network
 
-**Decide this before you build.** One source tree builds for two People
-runtimes, selected by `DUB_NETWORK`. It is a *build* input, not runtime
-configuration: an image or binary is built for one runtime and stays that
-runtime, and changing it means rebuilding.
+**One image serves every network.** The binary reads the People and Asset Hub
+runtimes it connects to, so the endpoints you set pick the network; there is
+nothing to choose at build time.
 
-| `DUB_NETWORK` | People runtime | Deployments | Vendored metadata | invite-tickets |
-| --- | --- | --- | --- | --- |
-| `testnet` (default) | `next-people-paseo` | paseo-next-v2, previewnet | `metadata.testnet.scale` (3007000, individuality v0.3.7) | yes |
-| `polkadot` | `people-polkadot` | polkadot-test | `metadata.polkadot.scale` | no — the runtime has no `ProofOfInk` |
+| Deployment | People runtime | invite-tickets |
+| --- | --- | --- |
+| paseo-next-v2, previewnet | `next-people-paseo` | yes |
+| polkadot-test | `people-polkadot` | no — the runtime has no `ProofOfInk` |
 
-- **Build — the one trap worth reading twice.** `docker compose build` reads
-  `DUB_NETWORK` from `.env` and is correct with nothing else set. **`docker
-  buildx bake` does not read `.env`**: it takes the shell environment and
-  otherwise falls back to `testnet`, so building with bake after editing only
-  `.env` gives you a `testnet` image whatever the file says. Export it, and keep
-  it across `sudo`:
-
-  ```bash
-  export DUB_NETWORK=polkadot          # or testnet
-  sudo -E docker buildx bake all       # -E preserves the variable
-  ```
-
-  Tag images for different networks differently — the default tag is `local` for
-  both. `dub --help` prints the network a binary was built for, which is how you
-  check an image you did not build yourself.
-- **Run**: keep `COMPOSE_PROFILES=invite-tickets` on `testnet` to start the
-  three invite-tickets services. Leave it empty on `polkadot`: that image
-  rejects both roles, and those containers would crash-loop.
-- **Endpoints go with the network.** `PEOPLE_RPC_URL` / `ASSET_HUB_RPC_URL` must
-  name the same network the image was built for; `.env.example` lists each
-  network's pair. An endpoint mismatch shows up at boot as `live runtime and the
-  vendored metadata disagree`, with `network` and `vendored_metadata` fields.
-  `PEOPLE_SS58_PREFIX` goes with the network too (`42` on `testnet` deployments,
-  `0` on polkadot-test), but a wrong value is **silent**: nothing at boot checks
-  it, and search just serves every account with the other network's prefix.
-  Correcting it later is safe — the indexer sees the prefix differs from the one
-  its projection was built with and rebuilds it (see
-  [After a chain wipe](#after-a-chain-wipe)).
+- **Endpoints go together.** `PEOPLE_RPC_URL` / `ASSET_HUB_RPC_URL` must name
+  the same network; `.env.example` lists each network's pair. Every connection
+  logs `connected to the chain` with the runtime's `spec_name` and
+  `spec_version`, and `device-attestation-api` reports the People `spec_name`
+  as `network` in `GET /api/v1/version`. `PEOPLE_SS58_PREFIX` goes with the
+  network too (`42` on paseo-next-v2 and previewnet, `0` on polkadot-test),
+  but a wrong value is **silent**: nothing at boot checks it, and search just
+  serves every account with the other network's prefix. Correcting it later is
+  safe — the indexer sees the prefix differs from the one its projection was
+  built with and rebuilds it (see [After a chain wipe](#after-a-chain-wipe)).
+- **Run**: keep `COMPOSE_PROFILES=invite-tickets` where the People runtime has
+  `ProofOfInk` to start the three invite-tickets services. Leave it empty on
+  polkadot-test: `invite-tickets-pool` checks its chain at connect and refuses
+  to start against a runtime without `ProofOfInk`.
+- **A runtime the build does not fit.** Each role checks at connect that the
+  runtime has every item it uses, and refuses to start naming each one that is
+  missing or changed shape. That, not a build flag, is what stops a role on the
+  wrong chain.
 - **Edge**: the route table is the same everywhere. An environment with no
   `invite-tickets-api` points `INVITE_TICKETS_UPSTREAM` at its own
   `device-attestation-api`, so the claim path answers a JSON 404 instead of a 502.
-- **Building from source yourself**: `DUB_NETWORK=<network> just check` gates
-  that network's build, and CI runs the offline gate once per network. `just
-  openapi` needs a `testnet` build, because the committed API reference
-  documents every surface.
 
 ## 3. Run
 
@@ -210,11 +194,6 @@ runtime, and changing it means rebuilding.
 # the service image — one cargo build, one runtime stage (several minutes the
 # first time). `bake` is the only builder: compose's `build.target` keys exist
 # so `docker compose build` works too, but bake shares the compile.
-#
-# bake does NOT read .env, so the network comes from the shell here — without
-# these lines you get a testnet image whatever .env says. See "Choosing a
-# network" above.
-export DUB_NETWORK=testnet           # or polkadot; must match .env
 export DUB_GIT_COMMIT=$(git rev-parse HEAD)   # the commit /api/v1/version reports
 sudo -E docker buildx bake all
 
@@ -229,19 +208,21 @@ sudo docker compose -f observability/docker-compose.yml -p observability up -d
 ```
 
 To run a tagged release instead of building, use that release's compose bundle
-for your network (`dub-compose-<version>-<network>.tar.gz`, one per People
-runtime) rather than pinning the image by hand. Its bundled `.env.example`
-already carries the right `DUB_NETWORK` and `COMPOSE_PROFILES`. The release
-workflow pins the bundle to `<repo>:<tag>-<network>` only when an image is
+(`dub-compose-<version>-<deployment>.tar.gz`, one each for paseo-next-v2 and
+polkadot-test) rather than pinning the image by hand. Its bundled
+`.env.example` already carries that deployment's endpoints, SS58 prefix and
+`COMPOSE_PROFILES`; for another network, start from either and change those.
+The release workflow pins the bundles to `<repo>:<tag>` only when the image is
 anonymously pullable at that tag; when none is, it ships the compose file
 with its `build:` stanzas, and the release notes say so — that case needs a
 source checkout beside the bundle.
 
 To pin the image by hand instead, set `IMAGE_REPO=docker.io/paritytech/device-uniqueness-backend`
-and `IMAGE_TAG=<tag>-<network>` (for example `v0.7.0-polkadot`) in `.env`
-and `up -d --no-build`. Only the `<tag>-<network>` release tags are meant to be
-run: an image carries a binary built for one runtime, so the tag must name the
-same network as `DUB_NETWORK`. The `YYYYMMDD-HHMMSS-<shortsha>` tags are
+and `IMAGE_TAG=<tag>` (for example `v0.11.0`) in `.env` and
+`up -d --no-build`. Only release tags are meant to be run; the same image serves
+every network. Releases are also tagged `<tag>-testnet` and `<tag>-polkadot`,
+the names they had while each network had its own image, and those names will
+be dropped. The `YYYYMMDD-HHMMSS-<shortsha>` tags are
 unreleased `main` builds for Parity's own pipeline, and `v0.5.0`, `stable` and
 everything earlier were pushed from a different tree — see "About the container
 image" in the [README](../README.md).
@@ -263,24 +244,22 @@ allowed to see. Re-read [Secret boundaries](#secret-boundaries) first: **nothing
 below enforces them**, so a flat environment shared by every unit puts
 `JWT_ED25519_SECRET` in the same process as public search.
 
-**1. Take the tarball for your network.** Assets are
-`dub-<version>-<network>-<target>.tar.gz` — the network is in the name because
-the two binaries differ (see [Choosing a network](#choosing-a-network)).
+**1. Take the tarball for your platform.** Assets are
+`dub-<version>-<target>.tar.gz`, one binary for every network.
 
 ```bash
 sha256sum -c SHA256SUMS --ignore-missing
-tar xzf dub-<version>-testnet-x86_64-unknown-linux-gnu.tar.gz
+tar xzf dub-<version>-x86_64-unknown-linux-gnu.tar.gz
 sudo install -m 0755 \
-  dub-<version>-testnet-x86_64-unknown-linux-gnu/dub /usr/local/bin/dub
+  dub-<version>-x86_64-unknown-linux-gnu/dub /usr/local/bin/dub
 
-dub --help          # the network this binary was built for — check it matches your RPC
-dub --list-roles    # eight roles on testnet, six on polkadot
+dub --list-roles    # all eight roles
 ```
 
 **2. Provide Postgres yourself.** Each database belongs to one service: create
 the roles and databases named in the `*_DATABASE_URL` defaults in
 `.env.example` — `device_attestation` and `username_indexer`, plus
-`invite_tickets` on a `testnet` build. Migrations still run automatically on
+`invite_tickets` where invite-tickets runs. Migrations still run automatically on
 first boot, advisory-locked; never run them by hand.
 
 **3. Load the environment — `dub` does not read `.env`.** This is the one that
@@ -303,12 +282,12 @@ apply:
 | --- | --- | --- |
 | `device-attestation-api` | `127.0.0.1:8080` | `127.0.0.1:9090` |
 | `username-indexer` | `127.0.0.1:8081` | `127.0.0.1:9091` |
-| `invite-tickets-api` (`testnet`) | `127.0.0.1:8083` | `127.0.0.1:9093` |
+| `invite-tickets-api` (with `ProofOfInk`) | `127.0.0.1:8083` | `127.0.0.1:9093` |
 | `turn-api` | `127.0.0.1:8084` | `127.0.0.1:9094` |
 | `notify-relay` | `127.0.0.1:8085` | `127.0.0.1:9095` |
 | `device-attestation-chain-writer` | — (no HTTP) | `127.0.0.1:9096` |
 | `registration-queue` | — | `127.0.0.1:9097` |
-| `invite-tickets-pool` (`testnet`) | — | `127.0.0.1:9098` |
+| `invite-tickets-pool` (with `ProofOfInk`) | — | `127.0.0.1:9098` |
 
 Bind to loopback and let a reverse proxy publish, exactly as the Compose
 deployment does — nothing but the edge should hold a public port.
@@ -355,7 +334,7 @@ sudo systemctl enable --now dub@device-attestation-api dub@username-indexer \
 
 **The singleton rules still apply, and nothing enforces them here.** Exactly one
 `device-attestation-chain-writer` and one `registration-queue` across the whole
-deployment (one `invite-tickets-pool` too, on `testnet`) — the Postgres lease is
+deployment (one `invite-tickets-pool` too, where invite-tickets runs) — the Postgres lease is
 a deploy-overlap guard, not a licence to run two.
 
 **6. Front it yourself.** No edge comes with the binaries. Run Caddy against the
@@ -413,7 +392,7 @@ network, re-check all of them:
 - The authority holds an **attestation allowance** (`dub_attester_allowance`).
 - The writer's signing account is **funded** on both chains it submits to
   (`dub_account_free_balance_planck{role="signer",chain=…}`).
-- **`testnet` builds only:** the invite inviter account holds `ProofOfInk`
+- **Where invite-tickets runs:** the invite inviter account holds `ProofOfInk`
   `AvailableInvites` quota, or claims return `422 Pool exhausted`.
 
 None of these are things the software can provision. On a permissioned test
@@ -447,9 +426,9 @@ choosing, not after.
 
 | | standard | small |
 |---|---|---|
-| workloads | 8, or 6 on `polkadot` | 4, or 3 on `polkadot` |
+| workloads | 8, or 6 on polkadot-test | 4, or 3 on polkadot-test |
 | HTTP tier | one service per surface | one `all-in-one` process |
-| workers | three singletons (two on `polkadot`) | the same ones |
+| workers | three singletons (two on polkadot-test) | the same ones |
 | `JWT_ED25519_SECRET` reaches | `device-attestation-api` only | the process that also serves public search |
 | `/readyz` on a dead dependency | that service leaves rotation | reports `degraded`, stays in rotation |
 
@@ -471,7 +450,7 @@ when `INVITE_TICKETS_DATABASE_URL` is set, and then reads the rest of its config
 `invite-tickets-api` does. The `starting all-in-one` log line says which with
 `invite_tickets=true|false`. Unset, the process skips that database and its
 migrations, leaves `invite-tickets-api` out of `/readyz`, and answers the claim
-path with the JSON 404. Leave it unset on `polkadot`, where no
+path with the JSON 404. Leave it unset on polkadot-test, where no
 `invite-tickets-pool` can run, so nothing would ever fill the pool.
 
 ## Kubernetes (Helm)
@@ -490,8 +469,8 @@ helm template dub helm -f helm/values-example.yaml --set global.imageTag=<tag>
 It renders the compose contract as Kubernetes objects:
 
 - **One image, one tag**, every workload a `Deployment` whose only distinguishing
-  arg is `--role <name>`. `global.network` must match the image's `DUB_NETWORK`;
-  on `polkadot` the chart refuses to render either invite-tickets workload.
+  arg is `--role <name>`, on every network. On polkadot-test disable both
+  invite-tickets workloads: `invite-tickets-pool` refuses to start there.
 - **One `Secret` per workload**, holding only the keys that workload declares in
   `secretKeys` / `optionalSecretKeys` — the compose allowlists, per key, never
   `envFrom`. Values are references your tooling resolves at apply time (e.g.
@@ -1185,15 +1164,13 @@ you expect.
 | Writer: `submission deferred …; the signer's nonce was already consumed on chain` | The node refused the signed nonce as `Transaction is outdated`: it is below the signer's current nonce. The writer reads its nonce with `system_accountNextIndex` (best block plus our pool transactions), so an occasional one after a reconnect or finalize timeout is expected; rows wait 6s at an unchanged `attempt` and re-read. A steady stream means **something else is signing from the writer's account** on that chain (another deployment or a manual script) — find and stop it; the writer cannot out-race it. |
 | Writer: `rejected deterministically, not retried` in `last_error` | `PeopleLite` or `Resources` rejected the row's own payload in an included block. Another submission would get the same answer, so the row fails on the first pass instead of paying `CHAIN_WRITER_MAX_ATTEMPTS` fees. Any error from those two pallets does this except `NoAttestationAllowance`, `PaidRegistrationLimitReached`, `TooManyLitePeople` and `LitePeopleCollectionNotCreated`: they are about the attester or the network, so they park the row instead (row above). **Payload rejections** (`InvalidAttestationSignature`, `InvalidProofOfOwnership`, `InvalidConsumerRegistrationAccount`, `KeyAlreadyInUse`, `AccountInUse`) mean the client sent a bad or already-used claim. A burst from one client build is a client bug (`group by payload_version`, see Registration outbox); a burst across many fresh subjects for one base is someone trying to exhaust that base. **Reservation rejections** come from the row's `reserved_username` (the personhood name) leg, which `attest` checks **before** it writes the device name: `Resources::UsernameReservationTaken` (that name is owned by someone else), `Resources::QueueFull` (its reservation queue is at `MaxReservationQueueLength`, 10 on next-people-paseo), `Resources::AlreadyHasReservation` (the candidate already reserved another name). Intake refuses these claims with a `409` before a row exists, so a row that reaches here raced that check — a queue that filled in between. The writer **cannot** resubmit without the reservation: the consumer signature covers `reserved_username`, so only the client can re-sign. The client must re-register for another `dotns.reservedUsername` — dropping the reservation leg is not an option any client implements. Note `QueueFull` is not immutable in principle — entries expire and `remove_expired_username_reservation` is permissionless — but nothing drains within the seconds the backoff spans. The device name is unaffected only if `status` is `ASSIGNED`; if it is `FAILED_TERMINAL` the discriminator that row holds is released 30 minutes after it failed (`FAILED_DISCRIMINATOR_HOLD`). |
 | Availability checks failing while `readyz` is green | The endpoint does not serve the legacy `state_queryStorageAt` method (a trimmed or `chainHead`-only RPC or proxy). Availability reads all 100 `{base}.{NN}` keys in one such request on each chain it reads, and the writer resolves `UsernameOwnerOf` or `Consumers` (People, depending on the runtime) and `LiteLabelOwner` (Asset Hub) for a whole claimed set the same way, so writer passes fail wholesale too — but `readyz` only probes that each chain answers, not that it serves this method, so readiness can stay green. Repoint `PEOPLE_RPC_URL` and `ASSET_HUB_RPC_URL` at full nodes. A response that is incomplete, doubled, or for another block also fails closed by design — never as "available". |
-| Claims returning `422 Pool exhausted` (`testnet` builds only) | The ticket pool drained. Check `invite-tickets-pool` logs: `ticket batch finalized … registered=0` means the inviter is out of `AvailableInvites` quota or unauthorized; `pool tick failed` means RPC or signer trouble. Pool size is logged each tick — treat sustained `available < ~10% of POOL_TARGET_SIZE` as the alert threshold. |
-| `invite-tickets-pool`: `POOL_DIMS names the retired Game DIM` (`testnet` builds only) | The environment still sets the old `POOL_DIMS=Game,ProofOfInk`. Game invitations left the runtime, so the pool skips `Game` and mints `ProofOfInk` only. Set `POOL_DIMS=ProofOfInk` to clear the warning. `POOL_DIMS=Game` alone fails at boot, because no DIM is left. |
-| Claims returning `410 Gone` with `dim: "Game"` (`testnet` builds only) | Expected: a client still asks for Game tickets, which the runtime no longer accepts. Players join a game with devicehood or personhood. The old `Game` rows stay in the database, unclaimable. |
-| `invite-tickets-pool`: `another maintainer instance holds the pool lock` (`testnet` builds only) | A second replica or a stuck deploy overlap. Scale back to exactly one. |
-| `unknown role: invite-tickets-api` / `-pool` at startup | A `polkadot` image was started with `COMPOSE_PROFILES=invite-tickets`. That runtime has no `ProofOfInk`, so the build has no such roles. Clear `COMPOSE_PROFILES` in `.env`, or rebuild with `DUB_NETWORK=testnet` if you meant the other network. |
+| Claims returning `422 Pool exhausted` | The ticket pool drained. Check `invite-tickets-pool` logs: `ticket batch finalized … registered=0` means the inviter is out of `AvailableInvites` quota or unauthorized; `pool tick failed` means RPC or signer trouble. Pool size is logged each tick — treat sustained `available < ~10% of POOL_TARGET_SIZE` as the alert threshold. |
+| `invite-tickets-pool`: `POOL_DIMS names the retired Game DIM` | The environment still sets the old `POOL_DIMS=Game,ProofOfInk`. Game invitations left the runtime, so the pool skips `Game` and mints `ProofOfInk` only. Set `POOL_DIMS=ProofOfInk` to clear the warning. `POOL_DIMS=Game` alone fails at boot, because no DIM is left. |
+| Claims returning `410 Gone` with `dim: "Game"` | Expected: a client still asks for Game tickets, which the runtime no longer accepts. Players join a game with devicehood or personhood. The old `Game` rows stay in the database, unclaimable. |
+| `invite-tickets-pool`: `another maintainer instance holds the pool lock` | A second replica or a stuck deploy overlap. Scale back to exactly one. |
 | Writer: `queue advancer is down with claims queued; holding the throttle` | The registration queue is enabled but `registration-queue` is dead, so free-lane claims park as `QUEUED` and nothing drains. This is deliberate: the queue is the free lane's throughput control and a dead queue never falls back to unthrottled registration. Restart it. To retire the queue instead, set `QUEUE_ENABLED=false` for **both** `device-attestation-api` and the writer (writer last). Treat a warning that survives one restart as a page. |
 | `QUEUED` rows draining with the advancer down, or stranded-queue warnings while intake goes direct | `QUEUE_ENABLED` is split between api and writer. Writer off + api on = the janitor silently drains a queue the api is still filling, and the throttle is gone. Writer on + api off = warnings about leftovers no new claim joins. The values must match; `scripts/verify_compose_boundaries.sh` pins both. |
 | Rows stuck in `RETRY_AFTER` with wasm-trap errors | Invalid payload for `PeopleLite.attest`, or attester/proxy authorization missing on-chain. |
-| At boot: `live runtime and the vendored metadata disagree` | The chain was upgraded under the vendored blob. Harmless on its own: every service reads and signs by name against the live runtime, and the boot-time contract (row below) refuses a runtime that changed what a role uses. Every connection also logs `connected to the chain` with the live `spec_version` / `transaction_version`, on People and Asset Hub alike. |
 | At boot: `the connected People runtime lacks what this role relies on` (or `Asset Hub`), with one line per item | The endpoint serves a runtime without something this role uses, or in another shape. Check the endpoint is the network you meant first. If it is, the runtime changed under this release: each line names the pallet and item, and whether it is missing or reshaped (`takes [...], the code encodes [...]`, `has N key(s)`). A `transaction extensions` line means the runtime added a signed extension this build cannot encode; every transaction would be refused, so the role stops before signing any. Upgrade to a release that supports the runtime. On the writer's dotNS lane the same message parks the lane (`dub_dotns_lane_connected` = 0) instead of stopping the writer; on `turn-api` it stops proof roots. |
 | Every extrinsic rejected by the node with a wasm trap in `validate_transaction` (no `Invalid::…` reason at all) | The transaction did not **decode**, so the runtime panicked before validating anything — the extension payload is the wrong shape for the extrinsic format. A v4 signed extrinsic carries no extension-version byte and must be encoded with extension version **0**, which on these runtimes is a shorter list than the highest version they declare. The writer encodes version 0 itself (`chain_client::create_signed_v4`); `invite-tickets` signs through subxt's `create_signed`, where 0.50 encoded the highest version and produced exactly this trap and 0.51 fixed it. `chain-types`' `a_v4_extrinsic_resolves_to_extension_version_zero` fails in CI if a dependency bump regresses it. Seeing this in the wild means either that regression or a tuple that cannot satisfy a name version 0 declares. Distinguish from the row below: a *bad signature* decoded fine and failed a check. |
 | Writer: rows deferred now and then with `Transaction has a bad signature` (or, rarely, `ancient birth block`) | Nothing to do. A registration transaction is mortal for 64 blocks, and once that window has passed the runtime checks it against a later block's hash, so an expired transaction is refused as a bad signature. A birth block reorged off the best chain is refused the same way. The writer defers the row without spending an attempt and signs it afresh on the next pass. It dates transactions from the finalized block, or from the best block once finality lags more than 32 blocks behind, so this should be occasional. A steady run means the node's best and finalized heads disagree with what the writer read: check the RPC node's sync and the relay chain's finality. |

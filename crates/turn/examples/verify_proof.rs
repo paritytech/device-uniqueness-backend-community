@@ -37,9 +37,8 @@ async fn main() -> anyhow::Result<()> {
     println!("collection ring_size: {ring_size:?}");
 
     // `Members::Root`'s value type differs between deployed runtimes (the
-    // 768-byte pre-#1163 encoding vs the pinned 288-byte one), so a static
-    // address from vendored metadata cannot match both — fetch dynamically
-    // and decode the `RingRoot { root, revision, .. }` prefix by hand.
+    // 768-byte pre-#1163 encoding vs the pinned 288-byte one), so fetch it
+    // dynamically and decode the `RingRoot { root, revision, .. }` prefix by hand.
     let root_addr = subxt::dynamic::storage::<([u8; 32], u32), subxt::ext::scale_value::Value>(
         "Members", "Root",
     );

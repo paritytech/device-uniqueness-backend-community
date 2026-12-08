@@ -31,9 +31,9 @@ const V4_EXTENSION_VERSION: u8 = 0;
 /// Build and sign a v4 extrinsic for `call` against the block `at` is pinned
 /// to, encoding the version-0 transaction extensions.
 ///
-/// Like `create_signed`, it first checks `call` against the live metadata, so a
-/// call whose shape changed since the vendored metadata fails here with
-/// `IncompatibleCodegen` instead of being signed and submitted.
+/// Like `create_signed`, it first validates `call` against the live metadata:
+/// a dynamic call that does not encode against the live types fails here
+/// instead of being signed and submitted.
 pub async fn create_signed_v4<T, Call, S>(
     at: &ClientAtBlock<T, OnlineClientAtBlockImpl<T>>,
     call: &Call,

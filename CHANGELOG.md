@@ -8,18 +8,19 @@ Pre-1.0, a breaking change bumps the **minor**. Pin an exact `vX.Y.Z`.
 
 ## [Unreleased]
 
-Runtime versions this release targets:
+Runtimes this release was tested against:
 
-| build      | People runtime      | spec_version |
-| ---------- | ------------------- | ------------ |
-| `testnet`  | `next-people-paseo` | 3007000      |
-| `polkadot` | `people-polkadot`   | 2005003      |
+| chain     | runtime                | spec_version     |
+| --------- | ---------------------- | ---------------- |
+| People    | `next-people-paseo`    | 3006000, 3007000 |
+| People    | `people-polkadot`      | 2005003, 2007001 |
+| Asset Hub | `next-asset-hub-paseo` | 3006000, 3007000 |
+| Asset Hub | `statemint`            | 2005003, 2007000 |
 
 ### Changed
 
-- **Vendored `testnet` metadata refreshed to v0.3.7.** `testnet` now builds
-  against `next-people-paseo` / `next-asset-hub-paseo` `3007000`
-  (individuality v0.3.7). People drops the `GameAsInvited` transaction
+- **Supports `next-people-paseo` / `next-asset-hub-paseo` `3007000`
+  (individuality v0.3.7).** People drops the `GameAsInvited` transaction
   extension along with Game's invites, and its transaction version moves to 8;
   Asset Hub keeps the gateway limits in `DotnsGateway::Limits` storage, which
   the writer already reads. `3006000` stays in `KNOWN_RUNTIMES`, so a binary
@@ -65,6 +66,41 @@ polkadot-test. Without it the indexer refuses to boot.
 
 ### Changed
 
+- **One build for every network; `DUB_NETWORK` is gone.** Nothing is
+  generated from a runtime's metadata any more and no metadata ships in the
+  binary: every service reads and encodes the chains by name against the
+  runtime it connects to, and each role's chain contract refuses at connect a
+  runtime that lacks something it uses. The endpoints a deployment sets pick
+  the network. **Breaking for anyone who builds or deploys:**
+  - The `DUB_NETWORK` build argument is no longer read: not by the Dockerfile,
+    `docker-bake.hcl`, compose or cargo. Remove it from `.env` and build
+    scripts.
+  - Every build has all eight roles, and `dub --help` no longer names a
+    network. On polkadot-test, whose People runtime has no `ProofOfInk`, keep
+    `COMPOSE_PROFILES` empty as before: `invite-tickets-pool` now refuses to
+    start there through its chain contract, where before the role did not
+    exist.
+  - `GET /api/v1/version` reports as `network` the `spec_name` of the People
+    runtime the process is connected to (`next-people-paseo`,
+    `people-polkadot`), read on each request, instead of `testnet` or
+    `polkadot`. It is `null` on roles with no People connection
+    (`username-indexer`, `invite-tickets-api`, `turn-api`, `notify-relay`) and
+    while the chain cannot be read.
+  - Release images: one image per release, tagged `<tag>`. For this release
+    the same image is also tagged `<tag>-testnet` and `<tag>-polkadot`, so a
+    deployment pinned to the old names keeps pulling; those names will be
+    dropped, so move to `<tag>`. Commit images keep their shape. The
+    registry build cache is one ref per architecture,
+    `buildcache-main-<arch>`.
+  - Release assets: the binaries are `dub-<version>-<target>.tar.gz`, one per
+    platform. The compose bundles are presets for the two reference
+    deployments, `dub-compose-<version>-paseo-next-v2.tar.gz` and
+    `dub-compose-<version>-polkadot-test.tar.gz`, and both pin `<tag>`.
+  - Helm: `global.network` is gone, and the chart no longer refuses the
+    invite-tickets workloads on polkadot-test; disable them there yourself.
+  - The boot warning `live runtime and the vendored metadata disagree` is
+    gone, with the metadata it compared against. Every connection still logs
+    the runtime's `spec_name`, `spec_version` and `transaction_version`.
 - **turn: proof requests queue through a burst instead of failing at once.**
   A `POST /api/v1/turn/issue-with-proof` that finds every verification slot
   busy now queues for up to `TURN_PROOF_MAX_WAIT_MS` (default 3000) behind at

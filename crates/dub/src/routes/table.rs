@@ -256,9 +256,7 @@ mod tests {
     fn every_owner_is_a_real_target() {
         for row in TABLE {
             assert!(
-                crate::roles::ROLES.contains(&row.owner)
-                    || crate::roles::INVITE_TICKETS_ROLES.contains(&row.owner)
-                    || row.owner == "api-docs",
+                crate::roles::ROLES.contains(&row.owner) || row.owner == "api-docs",
                 "route {} names unknown owner {}",
                 row.name,
                 row.owner

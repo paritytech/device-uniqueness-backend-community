@@ -3,10 +3,10 @@ name: Release
 # Publishes a release: per-platform binary tarballs plus a standalone compose
 # bundle, attached to a GitHub Release.
 #
-# Every artifact is built TWICE, once per People runtime (`DUB_NETWORK`), because
-# the network is a build input: it selects the vendored metadata and whether the
-# invite-tickets roles exist. One tag ships both, so a release is never "the
-# polkadot one" or "the testnet one" — the network is in each asset's name.
+# One binary per platform, the same for every network: it reads the chain it is
+# pointed at. The compose bundles are configuration presets, one per reference
+# deployment (endpoints, SS58 prefix, which services run), and pin the same
+# image.
 on:
   workflow_dispatch:
     inputs:
@@ -65,8 +65,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Both axes are real: a binary is one platform AND one network.
-        network: [testnet, polkadot]
         target:
           - platform: linux/amd64
             runner: ubuntu-latest
@@ -87,20 +85,15 @@ jobs:
         run: |
           docker buildx build --target binaries \
             --platform ${{ matrix.target.platform }} \
-            --build-arg DUB_NETWORK=${{ matrix.network }} \
             --build-arg DUB_GIT_COMMIT="$(git rev-parse HEAD)" \
             --output "type=local,dest=${{ runner.temp }}/bin" .
 
       - name: Package the binary
         env:
           VERSION: ${{ needs.version.outputs.version }}
-          NETWORK: ${{ matrix.network }}
           TARGET: ${{ matrix.target.triple }}
         run: |
-          # The network is in the NAME, not only in the notes: the two binaries
-          # are byte-different and an operator holding one file must be able to
-          # tell which chain it speaks to.
-          name="dub-$VERSION-$NETWORK-$TARGET"
+          name="dub-$VERSION-$TARGET"
           mv "$RUNNER_TEMP/bin" "$RUNNER_TEMP/$name"
           test -f "$RUNNER_TEMP/$name/dub" ||
             { echo "::error::the binaries stage produced no dub"; exit 1; }
@@ -108,36 +101,27 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: binaries-${{ matrix.network }}-${{ matrix.target.triple }}
+          name: binaries-${{ matrix.target.triple }}
           path: ${{ runner.temp }}/*.tar.gz
           if-no-files-found: error
           retention-days: 1
 
   macos-binaries:
     needs: [version, check]
-    strategy:
-      fail-fast: false
-      matrix:
-        network: [testnet, polkadot]
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
         with:
           ref: refs/tags/${{ needs.version.outputs.tag }}
       - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.network }}
       - name: Build the release binary
-        env:
-          DUB_NETWORK: ${{ matrix.network }}
         run: DUB_GIT_COMMIT="$(git rev-parse HEAD)" cargo build --release -p dub
       - name: Package the binary
         env:
           VERSION: ${{ needs.version.outputs.version }}
-          NETWORK: ${{ matrix.network }}
           TARGET: aarch64-apple-darwin
         run: |
-          name="dub-$VERSION-$NETWORK-$TARGET"
+          name="dub-$VERSION-$TARGET"
           mkdir -p "$RUNNER_TEMP/$name"
           # One binary, every service: `dub --role <name>`. The tarball's
           # contents match the Linux ones, with no list to keep in step.
@@ -145,7 +129,7 @@ jobs:
           tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/$name.tar.gz" "$name"
       - uses: actions/upload-artifact@v7
         with:
-          name: binaries-${{ matrix.network }}-aarch64-apple-darwin
+          name: binaries-aarch64-apple-darwin
           path: ${{ runner.temp }}/*.tar.gz
           if-no-files-found: error
           retention-days: 1
@@ -167,61 +151,52 @@ jobs:
           merge-multiple: true
 
       - id: image
-        name: Are the published images pullable at this tag?
+        name: Is the published image pullable at this tag?
         env:
           PUBLIC_REPO: ${{ vars.PUBLIC_IMAGE_REPO || 'docker.io/paritytech/device-uniqueness-backend' }}
           TAG: ${{ needs.version.outputs.tag }}
         run: |
           repo="${PUBLIC_REPO#docker.io/}"
-          # One image per network, tagged `<tag>-<network>`: the image carries a
-          # binary built for one runtime, so a single `<tag>` could only be one
-          # of them and nothing in the manifest would say which.
-          #
           # `|| { …; }`, not a bare assignment: this step runs under `bash -e`,
           # where a failed command substitution aborts the step — turning a
           # network blip into a hard release failure.
           token=$(curl -fsS "https://auth.docker.io/token?service=registry.docker.io&scope=repository:$repo:pull" | jq -r .token) || {
             echo "::warning::$repo is not anonymously pullable — the compose bundles will build from source instead."
-            for network in testnet polkadot; do
-              echo "pinned_$network=" >> "$GITHUB_OUTPUT"
-            done
+            echo "pinned=" >> "$GITHUB_OUTPUT"
             exit 0
           }
-          for network in testnet polkadot; do
-            if curl -fsS -o /dev/null \
-              -H "Authorization: Bearer $token" \
-              -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json' \
-              "https://registry-1.docker.io/v2/$repo/manifests/$TAG-$network"; then
-              echo "pinned_$network=$PUBLIC_REPO" >> "$GITHUB_OUTPUT"
-            else
-              echo "::warning::$repo:$TAG-$network is not anonymously pullable — that compose bundle will build from source instead."
-              echo "pinned_$network=" >> "$GITHUB_OUTPUT"
-            fi
-          done
+          if curl -fsS -o /dev/null \
+            -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json' \
+            "https://registry-1.docker.io/v2/$repo/manifests/$TAG"; then
+            echo "pinned=$PUBLIC_REPO" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::$repo:$TAG is not anonymously pullable — the compose bundles will build from source instead."
+            echo "pinned=" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Bundle the compose files
         env:
           VERSION: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
-          PINNED_TESTNET: ${{ steps.image.outputs.pinned_testnet }}
-          PINNED_POLKADOT: ${{ steps.image.outputs.pinned_polkadot }}
+          PINNED: ${{ steps.image.outputs.pinned }}
         run: |
-          # One bundle per network. They differ in five places: the image tag
-          # they pin, DUB_NETWORK, COMPOSE_PROFILES — `polkadot` has no
-          # invite-tickets roles, so starting that profile against its image
-          # would crash-loop three services — the chain endpoints, and the
-          # People SS58 prefix the indexer renders accounts with. The
-          # testnet bundle keeps the repository's paseo-next-v2 defaults; the
-          # polkadot one must point at polkadot-test, or its binary signs
-          # against a runtime whose metadata it was not built for.
-          for network in testnet polkadot; do
+          # One bundle per reference deployment, all pinning the same image.
+          # They differ in four places: COMPOSE_PROFILES — polkadot-test's
+          # People runtime has no ProofOfInk, so invite-tickets-pool would
+          # refuse to start there — the chain endpoints, the People SS58
+          # prefix the indexer renders accounts with, and where the edge sends
+          # the claim path. The paseo-next-v2 bundle keeps the repository's
+          # defaults.
+          pinned="$PINNED"
+          for network in paseo-next-v2 polkadot-test; do
             case "$network" in
-              testnet)
-                pinned="$PINNED_TESTNET"; profiles='invite-tickets'
+              paseo-next-v2)
+                profiles='invite-tickets'
                 people_rpc=''; asset_hub_rpc=''; ss58_prefix=42
                 ;;
-              polkadot)
-                pinned="$PINNED_POLKADOT"; profiles=''
+              polkadot-test)
+                profiles=''
                 people_rpc='wss://polkadot-test.substrate.dev/people'
                 asset_hub_rpc='wss://polkadot-test.substrate.dev/asset-hub'
                 ss58_prefix=0
@@ -231,24 +206,24 @@ jobs:
             out="bundle/$network"
             mkdir -p "$out/gateway"
             cp gateway/docker-compose.yml "$out/gateway/"
-            # The polkadot stack runs no invite-tickets-api, so the claim path
+            # The polkadot-test stack runs no invite-tickets-api, so the claim path
             # must default to this environment's device-attestation-api (a JSON
             # 404), not the absent invite-tickets-api (a 502). It is the
             # Caddyfile default that changes: the edge is its own compose
             # project under gateway/, so it never reads the bundle's .env.
             case "$network" in
-              polkadot)
+              polkadot-test)
                 sed -e 's|{\$INVITE_TICKETS_UPSTREAM:invite-tickets-api-paseo-next-v2:8080}|{$INVITE_TICKETS_UPSTREAM:device-attestation-api-paseo-next-v2:8080}|' \
                     gateway/Caddyfile > "$out/gateway/Caddyfile"
                 if grep -q 'invite-tickets-api-' "$out/gateway/Caddyfile"; then
-                  echo '::error::the polkadot bundle'"'"'s Caddyfile still routes to an invite-tickets-api it does not run'
+                  echo '::error::the polkadot-test bundle'"'"'s Caddyfile still routes to an invite-tickets-api it does not run'
                   exit 1
                 fi
                 ;;
               *) cp gateway/Caddyfile "$out/gateway/" ;;
             esac
 
-            # The bundled .env.example names this bundle's network, so
+            # The bundled .env.example points at this bundle's chain, so
             # `cp .env.example .env && docker compose up -d` is correct as-is.
             endpoints=()
             if [ -n "$people_rpc" ]; then
@@ -258,15 +233,12 @@ jobs:
             # The dev signer SURIs (//Alice, //Bob) stay in the repo's
             # .env.example for local use; a bundle is for operators, so they
             # ship blank and the writer and invite pool refuse to boot until set.
-            sed -e "s|^DUB_NETWORK=.*|DUB_NETWORK=$network|" \
-                -e "s|^CHAIN_WRITER_SIGNER_SURI=.*|CHAIN_WRITER_SIGNER_SURI=|" \
+            sed -e "s|^CHAIN_WRITER_SIGNER_SURI=.*|CHAIN_WRITER_SIGNER_SURI=|" \
                 -e "s|^INVITE_INVITER_SIGNER_SURI=.*|INVITE_INVITER_SIGNER_SURI=|" \
                 -e "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=$profiles|" \
                 -e "s|^PEOPLE_SS58_PREFIX=.*|PEOPLE_SS58_PREFIX=$ss58_prefix|" \
                 "${endpoints[@]}" \
                 .env.example > "$out/.env.example"
-            grep -qE "^DUB_NETWORK=$network\$" "$out/.env.example" ||
-              { echo "::error::the $network bundle's .env.example does not name its network"; exit 1; }
             grep -qE "^COMPOSE_PROFILES=$profiles\$" "$out/.env.example" ||
               { echo "::error::the $network bundle's .env.example has the wrong COMPOSE_PROFILES"; exit 1; }
             grep -qxF "PEOPLE_SS58_PREFIX=$ss58_prefix" "$out/.env.example" ||
@@ -281,10 +253,10 @@ jobs:
               # Every service names the same image, so pinning is two
               # substitutions of one variable each. `command: ["--role", …]` is
               # what still makes each service itself, and survives untouched.
-              # `build:` is five lines: context, target, and the DUB_NETWORK arg.
-              sed -e '/^    build:$/,+4d' \
+              # `build:` is three lines: itself, context and target.
+              sed -e '/^    build:$/,+2d' \
                   -e "s|\${IMAGE_REPO:-device-uniqueness-backend}|$pinned|g" \
-                  -e "s|\${IMAGE_TAG:-local}|$TAG-$network|g" \
+                  -e "s|\${IMAGE_TAG:-local}|$TAG|g" \
                   docker-compose.yml > "$out/docker-compose.yml"
 
               if grep -qE '^    build:' "$out/docker-compose.yml"; then
@@ -295,12 +267,11 @@ jobs:
                 echo '::error::the bundled docker-compose.yml still has unresolved image variables'
                 exit 1
               fi
-              test "$(grep -cE "^    image: .*:$TAG-$network\$" "$out/docker-compose.yml")" -eq 8 ||
-                { echo "::error::expected eight services pinned to the $network release image"; exit 1; }
+              test "$(grep -cE "^    image: .*:$TAG\$" "$out/docker-compose.yml")" -eq 8 ||
+                { echo "::error::expected eight services pinned to the release image in the $network bundle"; exit 1; }
             else
               # No pullable image: ship the file as-is. It builds from a source
-              # tree, which the notes then tell the reader to clone — and its
-              # build arg reads DUB_NETWORK from the .env written above.
+              # tree, which the notes then tell the reader to clone.
               cp docker-compose.yml "$out/docker-compose.yml"
             fi
 
@@ -335,8 +306,7 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
           TAG: ${{ needs.version.outputs.tag }}
-          PINNED_TESTNET: ${{ steps.image.outputs.pinned_testnet }}
-          PINNED_POLKADOT: ${{ steps.image.outputs.pinned_polkadot }}
+          PINNED: ${{ steps.image.outputs.pinned }}
         run: |
           # The section body for this version: everything between its heading
           # and the next `## `, which is the previous release. Link definitions
@@ -355,30 +325,26 @@ jobs:
           }
 
           {
-            printf 'Every asset comes in two builds, one per People runtime: **testnet** (paseo-next-v2) and **polkadot** (polkadot-test). The runtime is fixed when the binary is built — it selects the vendored metadata, and the polkadot build has no invite-tickets roles — so pick the one matching the chain you point at. `dub --help` prints the network a binary was built for.\n\n'
+            printf 'One build serves every network: the binary reads the People and Asset Hub runtimes it is pointed at. The compose bundles are presets for the two reference deployments, **paseo-next-v2** and **polkadot-test**, and differ only in configuration.\n\n'
             printf '```bash\n'
-            printf '# the whole stack, for one network (testnet shown):\n'
-            printf 'tar xzf dub-compose-%s-testnet.tar.gz && cp .env.example .env\n' "$VERSION"
+            printf '# the whole stack (paseo-next-v2 shown):\n'
+            printf 'tar xzf dub-compose-%s-paseo-next-v2.tar.gz && cp .env.example .env\n' "$VERSION"
             printf 'docker network create dub-edge dub-metrics   # once per host\n'
-            if [ -z "$PINNED_TESTNET" ]; then
+            if [ -z "$PINNED" ]; then
               printf 'docker buildx bake all                       # no published image for this tag\n'
             fi
             printf 'docker compose up -d\n'
-            if [ -n "$PINNED_TESTNET" ]; then
+            if [ -n "$PINNED" ]; then
               printf '\n# ...or one service:\n'
-              printf 'docker run %s:%s-testnet --role device-attestation-api\n' "$PINNED_TESTNET" "$TAG"
+              printf 'docker run %s:%s --role device-attestation-api\n' "$PINNED" "$TAG"
             fi
             printf '```\n'
-            printf 'No containers? `dub-%s-<network>-<target>.tar.gz` carries the single `dub` binary for `x86_64`/`aarch64` Linux and Apple Silicon — every service is a role of it (`dub --role device-attestation-api`, `dub --list-roles`). `SHA256SUMS` covers every asset here; verify with `sha256sum -c SHA256SUMS`.\n\n' "$VERSION"
-            for network in testnet polkadot; do
-              case "$network" in
-                testnet)  pinned="$PINNED_TESTNET" ;;
-                polkadot) pinned="$PINNED_POLKADOT" ;;
-              esac
-              if [ -z "$pinned" ]; then
-                printf '> No published container image was found for `%s-%s`, so that compose bundle builds from source. Clone the repository at this tag alongside it.\n\n' "$TAG" "$network"
-              fi
-            done
+            printf 'No containers? `dub-%s-<target>.tar.gz` carries the single `dub` binary for `x86_64`/`aarch64` Linux and Apple Silicon — every service is a role of it (`dub --role device-attestation-api`, `dub --list-roles`). `SHA256SUMS` covers every asset here; verify with `sha256sum -c SHA256SUMS`.\n\n' "$VERSION"
+            if [ -n "$PINNED" ]; then
+              printf 'The image is also tagged `%s-testnet` and `%s-polkadot`, the names releases had while each network had its own image. Those names will be dropped; pin `%s`.\n\n' "$TAG" "$TAG" "$TAG"
+            else
+              printf '> No published container image was found for `%s`, so the compose bundles build from source. Clone the repository at this tag alongside them.\n\n' "$TAG"
+            fi
             cat section.md
             grep -E '^\[[^]]+\]: ' CHANGELOG.md
           } > notes.md
@@ -399,16 +365,14 @@ jobs:
           mv "dub-compose-$VERSION"-*.tar.gz binaries/
           ( cd binaries && sha256sum ./*.tar.gz | sed 's| \./| |' > SHA256SUMS )
 
-          # The notes promise three targets per network plus a bundle each;
-          # assert it rather than shipping notes that point at files nobody
-          # uploaded.
+          # The notes promise three binary targets plus two bundles; assert it
+          # rather than shipping notes that point at files nobody uploaded.
           count=$(ls binaries/*.tar.gz | wc -l)
-          test "$count" -eq 8 ||
-            { echo "::error::expected 8 tarballs (3 binary targets x 2 networks + 2 compose bundles), got $count"; exit 1; }
-          for network in testnet polkadot; do
-            n=$(ls binaries/*-"$network"-*.tar.gz binaries/*-"$network".tar.gz 2>/dev/null | wc -l)
-            test "$n" -eq 4 ||
-              { echo "::error::expected 4 $network assets (3 binaries + bundle), got $n"; exit 1; }
+          test "$count" -eq 5 ||
+            { echo "::error::expected 5 tarballs (3 binary targets + 2 compose bundles), got $count"; exit 1; }
+          for network in paseo-next-v2 polkadot-test; do
+            test -f "binaries/dub-compose-$VERSION-$network.tar.gz" ||
+              { echo "::error::the $network compose bundle is missing"; exit 1; }
           done
 
           gh release create "$TAG" \

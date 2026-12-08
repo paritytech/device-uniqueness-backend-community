@@ -130,9 +130,10 @@ them apart — and differ only in how many processes hold how many secrets.
 
 ### Standard: eight workloads (the default)
 
-> Counts here are a `testnet` build. A `polkadot` build has no invite-tickets,
-> so it runs six workloads and two singleton workers; everything else is
-> identical. See [Choosing a network](operations.md#choosing-a-network).
+> Counts here are for a People runtime with `ProofOfInk` invitations
+> (paseo-next-v2, previewnet). polkadot-test's has none, so a deployment there
+> runs no invite-tickets: six workloads and two singleton workers; everything
+> else is identical. See [Choosing a network](operations.md#choosing-a-network).
 
 Five HTTP services and three single-instance workers, each its own process with its own environment.
 This is what the committed `docker-compose.yml` runs, and it is the recommended shape.
@@ -442,8 +443,8 @@ Operational invariants an agent must respect when touching the code.
   `PayloadVersion` variant, which the candidate verifier matches exhaustively.
 - **The People runtime's `attest` shape decides the accepted format.** `PeopleLite.attest`'s consumer
   registration either carries `username` and `reserved_username` (format `1`) or does not (format
-  `2`). The backend reads which from the live runtime metadata, never from the vendored copy, the
-  same way it reads the signing context, so one release spans the runtime upgrade and runs against a
+  `2`). The backend reads which from the live runtime metadata, the same way it reads the signing
+  context, so one release spans the runtime upgrade and runs against a
   network that has not taken it. Boot refuses a runtime whose `attest` is neither shape. Intake takes
   only the format the runtime accepts at that block. The writer re-reads the shape every pass and
   builds `attest` from the row's format, which its gate has matched to the shape: a row in the
@@ -567,33 +568,34 @@ Operational invariants an agent must respect when touching the code.
   configures it separately. Both pallets see that same account as the attester — under
   `Proxy.proxy(real = P)`, `P` is what `GET /api/v1/attester` returns, on People and Asset Hub
   alike.
-- **The target runtime is a build input.** `DUB_NETWORK` (`testnet` — the default, paseo-next-v2 —
-  or `polkadot`) is read by
-  `crates/chain-types/build.rs`, which every crate that compiles differently per network shares. It
-  picks the vendored blob the People types are generated from, and it decides whether `dub` has the
-  invite-tickets roles: the `polkadot` runtime has no `ProofOfInk`, so there it does not. The
-  invite-tickets library itself builds on every network, and `all-in-one` mounts it at runtime,
-  only when `INVITE_TICKETS_DATABASE_URL` is set. The
-  signing path, the transaction-extension tuples and the edge route table are the same on every
-  network (the tuples are the union of every known runtime's extensions).
+- **One build serves every network.** Nothing is generated from a runtime's metadata and no
+  metadata ships in the binary: every chain read and call resolves by name against the runtime the
+  process connects to, and each role's contract (below) refuses at connect a runtime that lacks
+  an item it uses. The endpoints a deployment sets pick the network. Every build has every role;
+  on a People runtime with no `ProofOfInk` (polkadot-test) a deployment runs no invite-tickets,
+  and `invite-tickets-pool`'s contract refuses to start there. `all-in-one` mounts invite-tickets
+  only when `INVITE_TICKETS_DATABASE_URL` is set. The signing path, the transaction-extension
+  tuples and the edge route table are the same on every network (the tuples are the union of
+  every known runtime's extensions). Code never keys behaviour on a network name or `spec_name`
+  (paseo-next-v2 and previewnet report the same one): it detects a runtime's shape from its
+  metadata.
 - **`chain-types` holds what the services share about the chains; `chain-client` connects and
   signs.** `chain-types` has one subxt config per chain family, `PeopleConfig` and
   `AssetHubConfig` (their transaction-extension sets differ, and a merged tuple would exceed subxt's
   26-member ceiling), those extension tuples, the contracts each role checks at connect
-  (`chain_types::contract`), and the People API generated from the vendored
-  `crates/chain-types/metadata/metadata.<network>.scale`. Regenerate it with the `subxt metadata …`
-  command at the top of `crates/chain-types/src/lib.rs`. It opens no connection and holds no key:
-  the reconnecting transport, batched storage reads and signing are `chain-client`'s. No service
-  uses the generated API: every one reads and encodes the chains dynamically, by name, into types
-  of its own, so a runtime upgrade that leaves their items alone needs no new build. Asset Hub has
-  no generated API: `metadata/ah.<network>.scale` is vendored beside the People blob, but nothing
-  is generated from it.
+  (`chain_types::contract`). It opens no connection and holds no key: the reconnecting transport,
+  batched storage reads and signing are `chain-client`'s. Every service reads and encodes the
+  chains dynamically, by name, into types of its own, so a runtime upgrade that leaves their items
+  alone needs no new build. Tests run against recorded metadata from `chain-fixtures`, one blob
+  per runtime shape the code branches on.
 - **HTTP** (`device-attestation::http`): router in `http.rs` wrapped in a tower-http stack
   (request-id → trace → 30s timeout) with graceful shutdown. Health at `/livez`, `/readyz` (gates on
   a live Postgres `SELECT 1`, the People Chain RPC and the Asset Hub RPC),
   `/healthcheck`; JWKS at `/.well-known/jwks.json`. Every HTTP role, `all-in-one` included,
-  serves `GET /api/v1/version` from `dub::version`: the workspace version, the git commit and the
-  network, all compiled into the binary, so a deployment cannot misreport them. Through the edge
+  serves `GET /api/v1/version` from `dub::version`: the workspace version and the git commit,
+  compiled into the binary so a deployment cannot misreport them, and as `network` the
+  `spec_name` of the People runtime the role is connected to, read on each request
+  (`device-attestation-api` and `all-in-one`; `null` on roles with no People connection). Through the edge
   it is `device-attestation-api`'s answer. `AppState` carries
   the Postgres pool, `ChainClient`, `Jwt` and `Config`, plus the rate limiter, the attestation CRL
   cache and the optional DeviceCheck / Play Integrity clients. `username-indexer` uses the same tower-http
@@ -624,11 +626,11 @@ Operational invariants an agent must respect when touching the code.
   Once People's `Resources` stops keeping usernames, this is the one source left. Bootstrap scans the map; each finalized block's
   gateway events name the accounts to re-read. The device-name label is the username, the full label
   shadows it for display, and the chat key is the identifier key, which DUB registers as the chat
-  key. Asset Hub has no generated API here: the record and the two events decode dynamically
+  key. The record and the two events decode dynamically
   against the connected runtime, naming only the fields read. An account with no device-name label, or no
   chat key on either label, cannot fill a row and is skipped. Accounts render with the **People**
   SS58 prefix, because that is how clients know them and Asset Hub's own prefix differs on
-  `testnet`. The indexer has no People connection to read it from, so it is required configuration
+  paseo-next-v2. The indexer has no People connection to read it from, so it is required configuration
   (`PEOPLE_SS58_PREFIX`, no default).
   *Trade-off:* a device name that reached People but never Asset Hub (a dotNS lane that failed
   terminally) is not searchable. After the People upgrade it exists nowhere else either.

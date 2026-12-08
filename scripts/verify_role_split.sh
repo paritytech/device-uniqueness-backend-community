@@ -54,26 +54,18 @@ grep -qE '^ENTRYPOINT \["dub"\]$' Dockerfile ||
 # 3. The roles the binary actually accepts. `cargo run` rather than a built
 #    artifact so this stays offline and needs no prior `docker build`.
 #
-#    The set depends on the network the binary is built for (DUB_NETWORK, read
-#    by cargo here): networks without the invite pallets drop both
-#    invite-tickets roles, and compose keeps those services behind the
-#    `invite-tickets` profile. So the compose file is rendered with exactly the
-#    profiles this build can serve, and the rest of the gate is unchanged.
+#    Every build has all eight. Compose keeps the invite-tickets services
+#    behind the `invite-tickets` profile, so the file is rendered with it: every
+#    role must have its service.
 mapfile -t roles < <(cargo run --quiet -p dub -- --list-roles | sort) ||
   fail "dub --list-roles failed"
-profiles=()
-if printf '%s\n' "${roles[@]}" | grep -qx invite-tickets-api; then
-  expected_roles=8
-  profiles=(--profile invite-tickets)
-else
-  expected_roles=6
-fi
+expected_roles=8
 [ "${#roles[@]}" -eq "$expected_roles" ] ||
-  fail "dub (DUB_NETWORK=${DUB_NETWORK:-testnet}) accepts ${#roles[@]} roles, expected $expected_roles"
+  fail "dub accepts ${#roles[@]} roles, expected $expected_roles"
 
 # COMPOSE_PROFILES cleared so a .env or shell selecting profiles cannot widen or
-# narrow what is checked; the build decides.
-compose="$(COMPOSE_PROFILES= docker compose "${profiles[@]}" config --format json)" ||
+# narrow what is checked.
+compose="$(COMPOSE_PROFILES= docker compose --profile invite-tickets config --format json)" ||
   fail "docker compose config failed"
 
 # 4. Compose: every service that runs the image names a role, exactly once, and

@@ -157,9 +157,6 @@ mod tests {
                 .check(&fixture.metadata())
                 .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
         }
-        CONTRACT
-            .check(&chain_types::asset_hub::metadata_arc())
-            .unwrap_or_else(|error| panic!("vendored: {error}"));
     }
 
     fn entry(label: &str, chat: Option<u8>) -> NameEntry {
@@ -242,9 +239,9 @@ mod tests {
     }
 
     /// A block's `System::Events` bytes: each record in the `ApplyExtrinsic(0)`
-    /// phase with no topics, its event encoded against the vendored Asset Hub
-    /// metadata's `RuntimeEvent` by pallet, variant and field name, so a
-    /// rename in a refreshed blob fails here rather than on a live chain.
+    /// phase with no topics, its event encoded against the fixture's
+    /// `RuntimeEvent` by pallet, variant and field name, so a rename in a
+    /// recorded runtime fails here rather than on a live chain.
     fn recorded_events(metadata: &subxt::Metadata, events: Vec<subxt::dynamic::Value>) -> Vec<u8> {
         use subxt::ext::codec::{Compact, Encode};
         use subxt::ext::scale_encode::EncodeAsType;
@@ -256,7 +253,7 @@ mod tests {
             0_u32.encode_to(&mut bytes);
             event
                 .encode_as_type_to(event_ty, metadata.types(), &mut bytes)
-                .expect("the event encodes against the vendored metadata");
+                .expect("the event encodes against the fixture's metadata");
             Compact(0_u32).encode_to(&mut bytes); // topics
         }
         bytes

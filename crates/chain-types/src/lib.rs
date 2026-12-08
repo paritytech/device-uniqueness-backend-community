@@ -1,111 +1,20 @@
 // Copyright (C) 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
-//! Generated People Chain types for the network this build targets.
+//! What the services share about the chains they talk to: one subxt config per
+//! chain family ([`PeopleConfig`], [`AssetHubConfig`]), the transaction-extension
+//! tuples they sign with, and [`contract`], the items each role relies on.
 //!
-//! The network is chosen at **build time** by `DUB_NETWORK` (see `build.rs`):
-//! `testnet` (the default) or `polkadot` (polkadot-test). `testnet` is the
-//! `next-people-paseo` runtime, which paseo-next-v2 and previewnet both run at
-//! different versions; its vendored blob is spec 3007000 (individuality
-//! v0.3.7). Each network has its own vendored blob,
-//! `metadata/metadata.<network>.scale`. Refresh one with:
-//! `subxt metadata --url <people-rpc> --pallets <pallets> -f bytes -o crates/chain-types/metadata/metadata.<network>.scale`
-//! where `<pallets>` is `System,Balances,Utility,Proxy,People,PeopleLite,Resources,Members`,
-//! plus `ProofOfInk` on `testnet`; the `polkadot` runtime dropped it. (`Game`
-//! is not needed: it has no invitations, so DUB makes no Game call.)
+//! Nothing here is generated from a runtime's metadata, and no metadata ships in
+//! the binary. Every read and call resolves by name against the metadata of the
+//! chain the process connects to, and [`contract`] checks at connect that the
+//! items a role uses are there. The same build serves every network.
 
 use subxt::config::transaction_extensions as tx_ext;
 
 pub mod contract;
-#[allow(clippy::all, missing_docs, rustdoc::all)]
-#[cfg_attr(
-    dub_network = "testnet",
-    subxt::subxt(runtime_metadata_path = "metadata/metadata.testnet.scale")
-)]
-#[cfg_attr(
-    dub_network = "polkadot",
-    subxt::subxt(runtime_metadata_path = "metadata/metadata.polkadot.scale")
-)]
-pub mod people {}
-
-pub mod asset_hub {
-
-    static METADATA_BYTES: &[u8] = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/metadata/ah.",
-        env!("DUB_NETWORK"),
-        ".scale"
-    ));
-
-    /// The vendored metadata [`people`] is generated from, decoded once.
-    static METADATA: std::sync::LazyLock<subxt::metadata::ArcMetadata> =
-        std::sync::LazyLock::new(|| {
-            std::sync::Arc::new(
-                subxt::Metadata::decode_from(METADATA_BYTES)
-                    .expect("vendored People Chain metadata decodes"),
-            )
-        });
-
-    /// subxt's own error-decoding entry point
-    pub fn metadata_arc() -> subxt::metadata::ArcMetadata {
-        METADATA.clone()
-    }
-}
 
 pub use subxt;
-
-/// The network this build targets.
-pub const NETWORK: &str = env!("DUB_NETWORK");
-
-/// The vendored blob [`people`] is generated from, relative to the workspace root.
-pub const METADATA_FILE: &str = concat!(
-    "crates/chain-types/metadata/metadata.",
-    env!("DUB_NETWORK"),
-    ".scale"
-);
-
-static METADATA_BYTES: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/metadata/metadata.",
-    env!("DUB_NETWORK"),
-    ".scale"
-));
-
-/// The vendored metadata [`people`] is generated from, decoded once.
-static METADATA: std::sync::LazyLock<subxt::metadata::ArcMetadata> =
-    std::sync::LazyLock::new(|| {
-        std::sync::Arc::new(
-            subxt::Metadata::decode_from(METADATA_BYTES)
-                .expect("vendored People Chain metadata decodes"),
-        )
-    });
-
-/// subxt's own error-decoding entry point
-pub fn metadata_arc() -> subxt::metadata::ArcMetadata {
-    METADATA.clone()
-}
-
-/// Vendored spec_version for people-chain. Asset Hub is dynamically generated
-/// so doesn't need this.
-pub fn vendored_spec_version() -> u32 {
-    static SPEC_VERSION: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
-        use subxt::ext::scale_decode::DecodeAsType as _;
-
-        let metadata = metadata_arc();
-        let version = metadata
-            .pallet_by_name("System")
-            .and_then(|pallet| pallet.constant_by_name("Version"))
-            .expect("vendored metadata carries System::Version");
-        people::runtime_types::sp_version::RuntimeVersion::decode_as_type(
-            &mut version.value(),
-            version.ty(),
-            metadata.types(),
-        )
-        .expect("System::Version decodes as a RuntimeVersion")
-        .spec_version
-    });
-    *SPEC_VERSION
-}
 
 macro_rules! delegating_config {
     ($(#[$meta:meta])* $name:ident => $extensions:ident) => {
@@ -417,7 +326,6 @@ noop_names! {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use subxt::storage::Address as _;
 
     const TUPLE_EXTENSIONS: &[&str] = &[
         "UnitTransactionExtension",
@@ -833,8 +741,7 @@ mod tests {
         }
     }
 
-    /// Every fixture and this build's vendored blobs, with the tuple that
-    /// signs for its chain.
+    /// Every fixture, with the tuple that signs for its chain.
     fn every_runtime() -> Vec<(
         String,
         subxt::metadata::ArcMetadata,
@@ -849,51 +756,7 @@ mod tests {
                 ASSET_HUB_TUPLE_EXTENSIONS,
             )
         });
-        let vendored = [
-            (
-                "vendored People".to_owned(),
-                metadata_arc(),
-                TUPLE_EXTENSIONS,
-            ),
-            (
-                "vendored Asset Hub".to_owned(),
-                asset_hub::metadata_arc(),
-                ASSET_HUB_TUPLE_EXTENSIONS,
-            ),
-        ];
-        people
-            .into_iter()
-            .chain(asset_hub)
-            .chain(vendored)
-            .collect()
-    }
-
-    /// The fixtures are what the offline tests check a runtime's shape
-    /// against, so the runtime this build is generated from has to be one of
-    /// them: refreshing a vendored blob to a runtime no fixture records fails
-    /// here, until that runtime's fixture is recorded too.
-    #[test]
-    fn each_vendored_blob_is_a_fixture_runtime() {
-        let people = chain_fixtures::RuntimeVersion::of(&metadata_arc());
-        assert!(
-            chain_fixtures::People::ALL.iter().any(|fixture| {
-                fixture.spec_name() == people.spec_name
-                    && fixture.spec_version() == people.spec_version
-            }),
-            "vendored People runtime {} {} has no fixture in chain-fixtures",
-            people.spec_name,
-            people.spec_version
-        );
-        let asset_hub = chain_fixtures::RuntimeVersion::of(&asset_hub::metadata_arc());
-        assert!(
-            chain_fixtures::AssetHub::ALL.iter().any(|fixture| {
-                fixture.spec_name() == asset_hub.spec_name
-                    && fixture.spec_version() == asset_hub.spec_version
-            }),
-            "vendored Asset Hub runtime {} {} has no fixture in chain-fixtures",
-            asset_hub.spec_name,
-            asset_hub.spec_version
-        );
+        people.into_iter().chain(asset_hub).collect()
     }
 
     #[test]
@@ -953,16 +816,6 @@ mod tests {
     }
 
     #[test]
-    fn vendored_metadata_names_the_runtime_it_came_from() {
-        assert_eq!(
-            vendored_spec_version(),
-            VENDORED_VERSION.0,
-            "the blob's own System::Version is what chain-client logs the live \
-             chain against, so refreshing the blob moves this number with it"
-        );
-    }
-
-    #[test]
     fn slot_zero_noops_encode_their_runtime_value() {
         assert_eq!(AuthorizeValueTransfer::NAME, "AuthorizeValueTransfer");
         assert_eq!(AuthorizeValueTransfer::VALUE, &[0]);
@@ -970,64 +823,18 @@ mod tests {
         assert!(UnitTransactionExtension::VALUE.is_empty());
     }
 
-    #[test]
-    fn builds_username_owner_of_query() {
-        let query = people::storage().resources().username_owner_of();
-        assert_eq!(query.pallet_name(), "Resources");
-        assert_eq!(query.entry_name(), "UsernameOwnerOf");
-    }
-
-    #[test]
-    fn builds_attestation_allowance_query() {
-        let query = people::storage().people_lite().attestation_allowance();
-        assert_eq!(query.pallet_name(), "PeopleLite");
-        assert_eq!(query.entry_name(), "AttestationAllowance");
-    }
-
-    #[test]
-    fn builds_register_lite_person_call() {
-        let username =
-            people::runtime_types::bounded_collections::bounded_vec::BoundedVec(b"alice".to_vec());
-        let call = people::tx()
-            .resources()
-            .register_lite_person([0u8; 65], username, None);
-        assert_eq!(call.pallet_name(), "Resources");
-        assert_eq!(call.call_name(), "register_lite_person");
-    }
-
-    #[cfg(invite_tickets)]
-    #[test]
-    fn builds_set_invite_ticket_call() {
-        let ticket = subxt::utils::AccountId32([0u8; 32]);
-        let poi = people::tx().proof_of_ink().set_invite_ticket(ticket);
-        assert_eq!(poi.pallet_name(), "ProofOfInk");
-        assert_eq!(poi.call_name(), "set_invite_ticket");
-    }
-
-    #[cfg(invite_tickets)]
-    #[test]
-    fn builds_available_invites_query() {
-        let poi = people::storage().proof_of_ink().available_invites();
-        assert_eq!(poi.pallet_name(), "ProofOfInk");
-        assert_eq!(poi.entry_name(), "AvailableInvites");
-    }
-
-    #[cfg(dub_network = "polkadot")]
-    const VENDORED_VERSION: (u32, u32) = (2_005_003, 0);
-    #[cfg(not(dub_network = "polkadot"))]
-    const VENDORED_VERSION: (u32, u32) = (3_007_000, 8);
+    /// The People runtime the signing tests encode against.
+    const PEOPLE: chain_fixtures::People = chain_fixtures::People::NextPeoplePaseo3006000;
 
     fn people_metadata() -> subxt::ArcMetadata {
-        subxt::Metadata::decode_from(METADATA_BYTES)
-            .expect("vendored metadata decodes")
-            .arc()
+        PEOPLE.metadata()
     }
 
     fn offline_client_state() -> subxt::config::ClientState<PeopleConfig> {
         subxt::config::ClientState {
             genesis_hash: subxt::utils::H256::zero(),
-            spec_version: VENDORED_VERSION.0,
-            transaction_version: VENDORED_VERSION.1,
+            spec_version: PEOPLE.spec_version(),
+            transaction_version: 7,
             metadata: people_metadata(),
         }
     }
@@ -1180,20 +987,5 @@ mod tests {
             config.metadata_for_spec_version(3_000_001).is_none(),
             "registration must not leak to other spec versions"
         );
-    }
-
-    #[test]
-    fn builds_members_ring_root_queries() {
-        let root = people::storage().members().root();
-        assert_eq!(root.pallet_name(), "Members");
-        assert_eq!(root.entry_name(), "Root");
-
-        let old_roots = people::storage().members().old_roots();
-        assert_eq!(old_roots.pallet_name(), "Members");
-        assert_eq!(old_roots.entry_name(), "OldRoots");
-
-        let collections = people::storage().members().collections();
-        assert_eq!(collections.pallet_name(), "Members");
-        assert_eq!(collections.entry_name(), "Collections");
     }
 }

@@ -485,8 +485,6 @@ mod tests {
             chain_types::contract::check_all(&fixture.metadata(), &[POOL])
                 .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
         }
-        chain_types::contract::check_all(&chain_types::metadata_arc(), &[POOL])
-            .unwrap_or_else(|error| panic!("vendored: {error}"));
     }
 
     /// `fixture`'s runtime with `edit` applied to its metadata.

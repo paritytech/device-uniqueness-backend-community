@@ -92,8 +92,8 @@ Before any production or production-like deployment, review at minimum: that eve
 development default in `.env.example` has been replaced, including all keys and secrets;
 how the JWT signing key, attester key, and chain-writer key are generated, stored,
 rotated, and destroyed, and that each reaches only its own role; that platform attestation
-is enabled and enforced (`AUTH_ENABLED`, `ENFORCE_AUTH`); that the build's network
-(`DUB_NETWORK`) and `PEOPLE_RPC_URL` point at the intended chain; that the deployment
+is enabled and enforced (`AUTH_ENABLED`, `ENFORCE_AUTH`); that `PEOPLE_RPC_URL` and
+`ASSET_HUB_RPC_URL` point at the intended chain; that the deployment
 topology suits your threat model (`all-in-one` holds every secret in one process);
 that only the edge publishes ports and the observability stack stays loopback-only;
 that the single-instance workers are not scaled; that each service's database credentials

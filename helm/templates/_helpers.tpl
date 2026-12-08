@@ -96,23 +96,6 @@ chart every time, so a `fail` here is the last check that always runs.
 {{- fail "global.imageTag is required — the promotion sets it; there is no default, because a defaulted tag deploys something nobody chose" }}
 {{- end }}
 
-{{/* The network the IMAGE was built for (DUB_NETWORK at build time), which
-     decides which roles exist in it: `polkadot` builds have no invite-tickets
-     roles at all, so a workload asking for one would crash-loop on an unknown
-     --role. Release images carry it in the tag (`<tag>-<network>`). */}}
-{{- $network := $g.network | default "" -}}
-{{- if not (has $network (list "testnet" "polkadot")) }}
-{{- fail (printf "global.network is %q — expected testnet or polkadot, matching the DUB_NETWORK the image was built with" $network) }}
-{{- end }}
-{{- if eq $network "polkadot" }}
-{{- range $name := list "invite-tickets-api" "invite-tickets-pool" }}
-{{- $w := index $.Values.workloads $name | default dict }}
-{{- if $w.enabled }}
-{{- fail (printf "%s is enabled but global.network is polkadot — that build has no invite-tickets roles. Set workloads.%s.enabled: false" $name $name) }}
-{{- end }}
-{{- end }}
-{{- end }}
-
 {{- if not $g.ingress.host }}
 {{- fail "global.ingress.host is required — every environment is reachable only under its own hostname" }}
 {{- end }}

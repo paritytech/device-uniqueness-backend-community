@@ -7,8 +7,8 @@
 //! Each role lists the pallets' calls, storage entries, constants and events it
 //! uses, as a [`Contract`], and refuses to start when the connected runtime
 //! lacks one, naming every item that failed. The list is written by hand, not
-//! derived from vendored metadata, so it states what the code needs whatever
-//! runtime it meets.
+//! derived from any runtime's metadata, so it states what the code needs
+//! whatever runtime it meets.
 //!
 //! An item states only what the code depends on by name: a call's argument
 //! names in order (calls are encoded by name against the live types), a storage
@@ -876,8 +876,6 @@ mod tests {
             crate::check_people_extensions(&fixture.metadata())
                 .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
         }
-        crate::check_people_extensions(&crate::metadata_arc())
-            .unwrap_or_else(|error| panic!("vendored: {error}"));
     }
 
     #[test]
@@ -886,8 +884,6 @@ mod tests {
             crate::check_asset_hub_extensions(&fixture.metadata())
                 .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
         }
-        crate::check_asset_hub_extensions(&crate::asset_hub::metadata_arc())
-            .unwrap_or_else(|error| panic!("vendored: {error}"));
     }
 
     #[test]

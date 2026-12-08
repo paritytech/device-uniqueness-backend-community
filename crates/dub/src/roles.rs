@@ -4,9 +4,7 @@
 pub mod all_in_one;
 pub mod device_attestation_api;
 pub mod device_attestation_chain_writer;
-#[cfg(invite_tickets)]
 pub mod invite_tickets_api;
-#[cfg(invite_tickets)]
 pub mod invite_tickets_pool;
 pub mod notify_relay;
 pub mod registration_queue;
@@ -20,25 +18,19 @@ pub mod username_indexer;
 /// gate compares the compose services and chart workloads against that output
 /// rather than against a second hand-written list.
 ///
-/// The invite-tickets roles are compiled in only where the People runtime has
-/// `ProofOfInk` invitations: `DUB_NETWORK=testnet`, but not `polkadot`.
+/// Every build has all of them. The invite-tickets roles need a People runtime
+/// with `ProofOfInk` invitations; on one without, `invite-tickets-pool` refuses
+/// to start (its chain contract), so a deployment there does not run them.
 pub const ROLES: &[&str] = &[
     "device-attestation-api",
     "username-indexer",
-    #[cfg(invite_tickets)]
     "invite-tickets-api",
     "turn-api",
     "notify-relay",
     "device-attestation-chain-writer",
     "registration-queue",
-    #[cfg(invite_tickets)]
     "invite-tickets-pool",
 ];
-
-/// The invite-tickets roles, whether or not this build includes them. The edge
-/// route table is shared by every network, so it names them even where they are
-/// not deployed.
-pub const INVITE_TICKETS_ROLES: &[&str] = &["invite-tickets-api", "invite-tickets-pool"];
 
 /// The roles that make up the **small** topology's HTTP tier: one merged
 /// process instead of the per-service ones.
@@ -54,7 +46,6 @@ pub const MERGED_ROLES: &[&str] = &["all-in-one"];
 pub const WORKER_ROLES: &[&str] = &[
     "device-attestation-chain-writer",
     "registration-queue",
-    #[cfg(invite_tickets)]
     "invite-tickets-pool",
 ];
 
@@ -69,13 +60,11 @@ pub async fn run(role: &str) -> anyhow::Result<()> {
         "all-in-one" => all_in_one::run().await,
         "device-attestation-api" => device_attestation_api::run().await,
         "username-indexer" => username_indexer::run().await,
-        #[cfg(invite_tickets)]
         "invite-tickets-api" => invite_tickets_api::run().await,
         "turn-api" => turn_api::run().await,
         "notify-relay" => notify_relay::run().await,
         "device-attestation-chain-writer" => device_attestation_chain_writer::run().await,
         "registration-queue" => registration_queue::run().await,
-        #[cfg(invite_tickets)]
         "invite-tickets-pool" => invite_tickets_pool::run().await,
         // Unreachable via `main`, which validates against ROLES first. Kept
         // exhaustive rather than `unreachable!` so adding a name to ROLES
@@ -98,11 +87,10 @@ mod tests {
     }
 
     #[test]
-    fn deployable_roles_follow_the_network() {
-        let expected = if cfg!(invite_tickets) { 8 } else { 6 };
-        assert_eq!(ROLES.len(), expected, "ROLES: {ROLES:?}");
-        for role in super::INVITE_TICKETS_ROLES {
-            assert_eq!(ROLES.contains(role), cfg!(invite_tickets), "{role}");
+    fn every_build_has_every_role() {
+        assert_eq!(ROLES.len(), 8, "ROLES: {ROLES:?}");
+        for role in ["invite-tickets-api", "invite-tickets-pool"] {
+            assert!(ROLES.contains(&role), "{role}");
         }
     }
 
@@ -116,8 +104,7 @@ mod tests {
 
     #[test]
     fn the_workers_are_deployable_in_both_topologies() {
-        let expected = if cfg!(invite_tickets) { 3 } else { 2 };
-        assert_eq!(super::WORKER_ROLES.len(), expected);
+        assert_eq!(super::WORKER_ROLES.len(), 3);
         for role in super::WORKER_ROLES {
             assert!(ROLES.contains(role), "{role} is not a deployable role");
         }

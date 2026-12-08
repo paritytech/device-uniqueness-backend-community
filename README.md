@@ -19,8 +19,8 @@ point it at whichever network you want, deploy it under whatever name you want.
 
 ## What it does
 
-Eight services on a `testnet` build (six on `polkadot`, which has no
-invite-tickets — see [Choosing a network](docs/operations.md#choosing-a-network)),
+Eight services (six on polkadot-test, whose People runtime has no invite
+tickets — see [Choosing a network](docs/operations.md#choosing-a-network)),
 each of which owns its Postgres database where it has one, and
 each of which deploys independently behind a single-URL
 [gateway](gateway/Caddyfile):
@@ -69,9 +69,8 @@ Every service and worker is a `--role` of the single `dub` binary. What makes a
 container a given service is its role, not a different image:
 
 ```
-dub --list-roles                       # eight on testnet, six on polkadot
+dub --list-roles                       # all eight
 dub --role device-attestation-api
-dub --help                             # which network this binary was built for
 ```
 
 ## Quickstart
@@ -84,9 +83,6 @@ cd device-uniqueness-backend-community
 cp .env.example .env
 
 docker network create dub-edge dub-metrics   # once per host
-
-# bake reads the shell, NOT .env: export this or you get a testnet image.
-export DUB_NETWORK=testnet                   # or polkadot
 docker buildx bake all                       # one cargo build, one image
 docker compose up -d                         # nothing is published — the edge does that
 ```
@@ -97,7 +93,7 @@ loopback-only debug overlay:
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d
 #   device-attestation 127.0.0.1:8080 · indexer :8081
-#   turn :8084 · notify :8085 · invite-tickets :8083 (testnet builds only)
+#   turn :8084 · notify :8085 · invite-tickets :8083 (not on polkadot-test)
 
 curl -fsS http://127.0.0.1:8080/readyz
 ```
@@ -119,12 +115,11 @@ For anything past that you need, on whichever network you target:
 - a **funded signing key** authorized as that account's `Any`/delay-0 proxy,
 - for invites, an inviter account holding `AvailableInvites` quota.
 
-The binary is **built for one People runtime**: `DUB_NETWORK` is `testnet` (the
-default — paseo-next-v2 and previewnet) or `polkadot` (polkadot-test). It picks
-the vendored People metadata and, on `polkadot` — whose runtime has no
-`ProofOfInk` — leaves the invite-tickets services out. Set it in `.env` before
-building, together with `COMPOSE_PROFILES` and the RPC endpoints; see
-[Choosing a network](docs/operations.md#choosing-a-network).
+The same binary serves every network: it reads the People and Asset Hub
+runtimes it connects to, and refuses to start a role whose chain lacks an item it
+uses. The RPC endpoints pick the network. On polkadot-test, whose People
+runtime has no `ProofOfInk`, also clear `COMPOSE_PROFILES` so the invite-tickets
+services stay off; see [Choosing a network](docs/operations.md#choosing-a-network).
 
 If you repoint `PEOPLE_RPC_URL`, point `ASSET_HUB_RPC_URL` at an Asset Hub on
 the same network running the `signed_at` `reserve_name` in the same edit, and
@@ -176,17 +171,13 @@ test in `just check` fails if either is stale. Never hand-edit them.
 [release workflow](.github/workflows/release.yml), dispatched manually for that
 tag once the image is up, creates a GitHub Release. Each one attaches:
 
-Every asset is built twice, once per People runtime — `testnet` (paseo-next-v2)
-and `polkadot` (polkadot-test) — because `DUB_NETWORK` is fixed
-when the binary is built. Take the pair matching the chain you point at;
-`dub --help` prints the network a binary was built for.
-
-- `dub-<version>-<network>-<target>.tar.gz` — the single `dub` binary for
+- `dub-<version>-<target>.tar.gz` — the single `dub` binary for
   `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` and
-  `aarch64-apple-darwin`;
-- `dub-compose-<version>-<network>.tar.gz` — `docker-compose.yml`,
-  `.env.example` (already naming that network) and the gateway config, so the
-  stack stands up on a host with no source tree;
+  `aarch64-apple-darwin`, the same for every network;
+- `dub-compose-<version>-<deployment>.tar.gz`, one each for `paseo-next-v2` and
+  `polkadot-test` — `docker-compose.yml`, `.env.example` (already pointing at
+  that deployment's chains) and the gateway config, so the stack stands up on a
+  host with no source tree;
 - `SHA256SUMS`, covering every asset above.
 
 **Verifying a tagged build.** Download `SHA256SUMS` alongside the assets and run
@@ -201,14 +192,15 @@ published from this repository by the [image workflow](.github/workflows/image.y
 which builds the same `Dockerfile` stage the release tarballs are exported
 from:
 
-- **Release images**: pushing a `vX.Y.Z` tag builds `<tag>-<network>`
-  (`v0.7.0-testnet`, `v0.7.0-polkadot`) for `linux/amd64` and `linux/arm64`;
-  let that run finish before dispatching the release workflow, which pins the
-  compose bundle to them. One image per network, because an image carries a
-  binary built for one runtime; there is deliberately no bare `<tag>`,
-  `stable` or `latest` — pin the exact version for your network.
+- **Release images**: pushing a `vX.Y.Z` tag builds `<tag>` for `linux/amd64`
+  and `linux/arm64`, one image for every network; let that run finish before
+  dispatching the release workflow, which pins the compose bundles to it. The
+  same image is also tagged `<tag>-testnet` and `<tag>-polkadot`, the names
+  releases had while each network had its own image; those names will be
+  dropped. There is deliberately no `stable` or `latest` — pin the exact
+  version.
 - **Commit images**: every push to `main` builds `YYYYMMDD-HHMMSS-<shortsha>`
-  (`linux/amd64` + `linux/arm64`, `testnet`). These track unreleased work and exist for
+  (`linux/amd64` + `linux/arm64`). These track unreleased work and exist for
   Parity's own deployment pipeline; a release tag is what to run.
 
 Tags that predate this arrangement — `v0.5.0` and earlier, `stable` (last moved
@@ -216,20 +208,17 @@ then, and never moved by this workflow), and the commit images before it —
 were pushed from Parity's private tree and do not correspond to tags here.
 
 The compose bundle still does not blindly pin to the image. The release
-workflow checks that `<tag>-<network>` is anonymously pullable; if it is, that
-network's bundle pins to it, and if it is not (the image run has not finished,
-or the Docker Hub repository is private), the bundle keeps its `build:` stanzas
+workflow checks that `<tag>` is anonymously pullable; if it is, the bundles pin
+to it, and if it is not (the image run has not finished, or the Docker Hub
+repository is private), the bundles keep their `build:` stanzas
 and the release notes say so. Either way the bundle works — the second case
 just needs a source checkout beside it:
 
 ```bash
-tar xzf dub-compose-<version>-<network>.tar.gz && cp .env.example .env
+tar xzf dub-compose-<version>-<deployment>.tar.gz && cp .env.example .env
 docker network create dub-edge dub-metrics
 
-# only if the bundle was not pinned to an image. bake reads the shell, not
-# .env, so name the same network the bundle is for:
-export DUB_NETWORK=<network>
-docker buildx bake all
+docker buildx bake all   # only if the bundle was not pinned to an image
 docker compose up -d
 ```
 

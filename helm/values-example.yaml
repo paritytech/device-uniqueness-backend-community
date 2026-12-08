@@ -1,5 +1,5 @@
-# EXAMPLE environment overlay — the STANDARD topology (eight workloads on a
-# `testnet` build, six on `polkadot`). Not a deployed environment: every
+# EXAMPLE environment overlay — the STANDARD topology (eight workloads, six on
+# polkadot-test). Not a deployed environment: every
 # `TODO` is something only you can supply, and the chart refuses to render
 # while a required one is empty.
 #
@@ -11,8 +11,6 @@
 
 global:
   envId: TODO-env-id
-  # testnet | polkadot — must match the image (release tags end in -<network>).
-  network: testnet
   ingress:
     host: TODO.example.org
     # className: traefik
@@ -29,9 +27,9 @@ global:
     ATTESTER_ACCOUNT: TODO-attester-ss58
     JWT_ED25519_PUBLIC_KEY: TODO-0x-ed25519-public-key
   inviters:
-    invite: TODO-inviter-ss58   # owns its own nonce lane; testnet only
+    invite: TODO-inviter-ss58   # owns its own nonce lane; not on polkadot-test
 
-# On a `polkadot` build, also:
+# On polkadot-test, whose People runtime has no ProofOfInk, also:
 #
 # workloads:
 #   invite-tickets-api:

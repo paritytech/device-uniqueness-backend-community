@@ -11,8 +11,8 @@ pub mod storage;
 pub use account::free_balance;
 pub use batch::{batch_item_results, settle_batch_size};
 pub use connect::{
-    connect, connect_asset_hub, connect_asset_hub_with_rpc, connect_with_rpc, BackendDriver,
-    ConnectError, Connection,
+    connect, connect_asset_hub, connect_asset_hub_with_rpc, connect_with_rpc, spec_name,
+    BackendDriver, ConnectError, Connection,
 };
 pub use sign::create_signed_v4;
 pub use signer::WriterSigner;

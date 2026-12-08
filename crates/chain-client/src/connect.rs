@@ -72,12 +72,7 @@ pub struct Connection<T: subxt::Config> {
 
 /// Connect to a People Chain RPC and load its metadata.
 pub async fn connect(url: &str) -> Result<OnlineClient<PeopleConfig>, ConnectError> {
-    let (client, _, driver) = connect_as::<PeopleConfig>(
-        url,
-        "People Chain",
-        Some(chain_types::vendored_spec_version()),
-    )
-    .await?;
+    let (client, _, driver) = connect_as::<PeopleConfig>(url, "People Chain").await?;
     driver.detach();
     Ok(client)
 }
@@ -86,18 +81,13 @@ pub async fn connect(url: &str) -> Result<OnlineClient<PeopleConfig>, ConnectErr
 /// on and the [`BackendDriver`] that owns the connection.
 pub async fn connect_with_rpc(url: &str) -> Result<Connection<PeopleConfig>, ConnectError> {
     Ok(connection(
-        connect_as::<PeopleConfig>(
-            url,
-            "People Chain",
-            Some(chain_types::vendored_spec_version()),
-        )
-        .await?,
+        connect_as::<PeopleConfig>(url, "People Chain").await?,
     ))
 }
 
 /// Connect to an Asset Hub RPC and load its metadata.
 pub async fn connect_asset_hub(url: &str) -> Result<OnlineClient<AssetHubConfig>, ConnectError> {
-    let (client, _, driver) = connect_as::<AssetHubConfig>(url, "Asset Hub", None).await?;
+    let (client, _, driver) = connect_as::<AssetHubConfig>(url, "Asset Hub").await?;
     driver.detach();
     Ok(client)
 }
@@ -108,7 +98,7 @@ pub async fn connect_asset_hub_with_rpc(
     url: &str,
 ) -> Result<Connection<AssetHubConfig>, ConnectError> {
     Ok(connection(
-        connect_as::<AssetHubConfig>(url, "Asset Hub", None).await?,
+        connect_as::<AssetHubConfig>(url, "Asset Hub").await?,
     ))
 }
 
@@ -125,7 +115,6 @@ fn connection<T: subxt::Config>(
 async fn connect_as<T: subxt::Config + Default>(
     url: &str,
     chain: &'static str,
-    vendored_spec_version: Option<u32>,
 ) -> Result<(OnlineClient<T>, RpcClient, DriverTask), ConnectError> {
     let client_error = |source| ConnectError::Client {
         chain,
@@ -150,17 +139,15 @@ async fn connect_as<T: subxt::Config + Default>(
     let client = OnlineClient::<T>::from_backend(Arc::new(backend))
         .await
         .map_err(client_error)?;
-    report_runtime_version(&client, chain, url, vendored_spec_version).await;
+    report_runtime_version(&client, chain, url).await;
     Ok((client, rpc, task))
 }
 
-/// Log what the live runtime is at connect. Warn when it has
-/// moved past the metadata the codegen was built from.
+/// Log what the live runtime is at connect.
 async fn report_runtime_version<T: subxt::Config>(
     client: &OnlineClient<T>,
     chain: &'static str,
     url: &str,
-    vendored_spec_version: Option<u32>,
 ) {
     let at_block = match client.at_current_block().await {
         Ok(at_block) => at_block,
@@ -179,34 +166,26 @@ async fn report_runtime_version<T: subxt::Config>(
     let opt_spec_name = live_spec_name(at_block.metadata_ref());
     let spec_name = opt_spec_name.as_deref().unwrap_or("unknown");
 
-    match vendored_spec_version {
-        Some(vendored) if vendored != spec_version => tracing::warn!(
-            chain,
-            url,
-            spec_name,
-            spec_version,
-            transaction_version,
-            vendored_spec_version = vendored,
-            network = chain_types::NETWORK,
-            vendored_metadata = chain_types::METADATA_FILE,
-            "live runtime and the vendored metadata disagree; check this \
-             build's DUB_NETWORK names the network this node belongs to, or \
-             refresh vendored_metadata"
-        ),
-        _ => tracing::info!(
-            chain,
-            url,
-            spec_name,
-            spec_version,
-            transaction_version,
-            "connected to the chain"
-        ),
-    }
+    tracing::info!(
+        chain,
+        url,
+        spec_name,
+        spec_version,
+        transaction_version,
+        "connected to the chain"
+    );
+}
+
+/// The `spec_name` of the runtime `client` sees now, or `None` when the block
+/// cannot be read or the runtime does not expose it.
+pub async fn spec_name<T: subxt::Config>(client: &OnlineClient<T>) -> Option<String> {
+    let at_block = client.at_current_block().await.ok()?;
+    live_spec_name(at_block.metadata_ref())
 }
 
 /// The runtime's `spec_name`, from the `System::Version` constant of the live
 /// metadata. `None` when the runtime does not expose it in that shape: it only
-/// labels the connect log, so a miss is not an error.
+/// labels the connect log and the version endpoint, so a miss is not an error.
 fn live_spec_name(metadata: &subxt::Metadata) -> Option<String> {
     use subxt::dynamic::At as _;
     use subxt::ext::scale_decode::DecodeAsType as _;
@@ -305,6 +284,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_client_reports_its_runtime_spec_name() {
+        for fixture in chain_fixtures::People::ALL {
+            let (client, _) =
+                chain_fixtures::mock::client::<PeopleConfig>(fixture.bytes(), |builder| builder)
+                    .await;
+            assert_eq!(
+                spec_name(&client).await.as_deref(),
+                Some(fixture.spec_name()),
+                "{fixture:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreachable_chain_has_no_spec_name() {
+        let fixture = chain_fixtures::People::NextPeoplePaseo3006000;
+        let (client, _) = chain_fixtures::mock::unreachable::<PeopleConfig>(fixture.bytes()).await;
+        assert_eq!(spec_name(&client).await, None);
+    }
+
+    #[tokio::test]
     async fn failed_client_build_closes_its_connection() -> anyhow::Result<()> {
         let server = ServerBuilder::default()
             .max_connections(1)
@@ -331,7 +331,7 @@ mod tests {
         for attempt in 0..3 {
             let outcome = tokio::time::timeout(
                 Duration::from_secs(5),
-                connect_as::<PeopleConfig>(&url, "test chain", None),
+                connect_as::<PeopleConfig>(&url, "test chain"),
             )
             .await
             .with_context(|| {
