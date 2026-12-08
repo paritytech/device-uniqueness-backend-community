@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use anyhow::{bail, Context as _};
-use chain_types::people;
 use subxt::ext::codec::Decode as _;
 use verifiable::ring::bandersnatch::BandersnatchVrfVerifiable;
 use verifiable::ring::RingDomainSize;
@@ -32,13 +31,10 @@ async fn main() -> anyhow::Result<()> {
         .context("connecting to the People Chain RPC")?;
     let at = api.at_current_block().await?;
 
-    let info = at
-        .storage()
-        .try_fetch(people::storage().members().collections(), (collection,))
+    let ring_size = turn::proof::roots::ring_size(&at, collection)
         .await?
-        .context("collection not found on chain")?
-        .decode()?;
-    println!("collection ring_size: {:?}", info.ring_size);
+        .context("collection not found on chain")?;
+    println!("collection ring_size: {ring_size:?}");
 
     // `Members::Root`'s value type differs between deployed runtimes (the
     // 768-byte pre-#1163 encoding vs the pinned 288-byte one), so a static

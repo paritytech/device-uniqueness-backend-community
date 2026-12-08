@@ -581,10 +581,10 @@ Operational invariants an agent must respect when touching the code.
   (`chain_types::contract`), and the People API generated from the vendored
   `crates/chain-types/metadata/metadata.<network>.scale`. Regenerate it with the `subxt metadata …`
   command at the top of `crates/chain-types/src/lib.rs`. It opens no connection and holds no key:
-  the reconnecting transport, batched storage reads and signing are `chain-client`'s. Only `turn`'s
-  root refresher and the invite pool use the generated API. `device-attestation` and
-  `username-indexer` read and encode both chains dynamically, by name, into types of their own, so
-  a runtime upgrade that leaves their items alone needs no new build. Asset Hub has no generated
+  the reconnecting transport, batched storage reads and signing are `chain-client`'s. Only the
+  invite pool uses the generated API. `device-attestation`, `turn` and `username-indexer` read and
+  encode the chains dynamically, by name, into types of their own, so a runtime upgrade that leaves
+  their items alone needs no new build. Asset Hub has no generated
   API: `metadata/ah.<network>.scale` is vendored beside the People blob, but nothing is generated
   from it.
 - **HTTP** (`device-attestation::http`): router in `http.rs` wrapped in a tower-http stack

@@ -5,9 +5,9 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use chain_types::contract::{Contract, Item, Requirement};
-use chain_types::people;
-use chain_types::people::runtime_types::indiv_support::traits::reality::RingExponent;
+use chain_types::PeopleConfig;
 use subxt::ext::codec::Decode as _;
+use subxt::ext::scale_decode::DecodeAsType;
 use verifiable::ring::bandersnatch::BandersnatchVrfVerifiable;
 use verifiable::ring::RingDomainSize;
 
@@ -22,17 +22,60 @@ pub const CONTRACT: Contract = Contract {
         Requirement::One(Item::storage("Members", "CurrentRingIndex", 1)),
         Requirement::One(Item::storage("Members", "Root", 2)),
         Requirement::One(Item::storage("Members", "OldRoots", 3)),
-        Requirement::Check {
-            name: "generated API",
-            check: |metadata| {
-                chain_types::contract::generated_storage(
-                    metadata,
-                    &people::storage().members().collections(),
-                )
-            },
-        },
     ],
 };
+
+/// The People Chain client pinned to one block.
+pub type PeopleAt = subxt::client::ClientAtBlock<
+    PeopleConfig,
+    subxt::client::OnlineClientAtBlockImpl<PeopleConfig>,
+>;
+
+/// A collection's ring size, as `Members::Collections` declares it. Decoded by
+/// variant name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, DecodeAsType)]
+#[decode_as_type(crate_path = "subxt::ext::scale_decode")]
+pub enum RingExponent {
+    /// 2^9 members.
+    R2e9,
+    /// 2^10 members.
+    R2e10,
+    /// 2^14 members.
+    R2e14,
+}
+
+impl RingExponent {
+    /// The verifier's domain for a ring of this size.
+    #[must_use]
+    pub const fn domain(self) -> RingDomainSize {
+        match self {
+            Self::R2e9 => RingDomainSize::Domain11,
+            Self::R2e10 => RingDomainSize::Domain12,
+            Self::R2e14 => RingDomainSize::Domain16,
+        }
+    }
+}
+
+/// The one field of `Members::Collections`' value the refresher reads. The
+/// others (the owner, the ring mode, the inclusion delay) are skipped by name.
+#[derive(Debug, DecodeAsType)]
+#[decode_as_type(crate_path = "subxt::ext::scale_decode")]
+struct CollectionInfo {
+    ring_size: RingExponent,
+}
+
+/// `collection`'s ring size at `at`, or `None` when the chain has no such
+/// collection.
+pub async fn ring_size(
+    at: &PeopleAt,
+    collection: [u8; 32],
+) -> anyhow::Result<Option<RingExponent>> {
+    let address = subxt::dynamic::storage::<([u8; 32],), CollectionInfo>("Members", "Collections");
+    let Some(value) = at.storage().try_fetch(address, (collection,)).await? else {
+        return Ok(None);
+    };
+    Ok(Some(value.decode()?.ring_size))
+}
 
 /// Canonical personhood collections accepted by proof-authorized issuance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,24 +282,17 @@ pub fn spawn_refresher(cache: Arc<RootCache>, config: RootsConfig) {
 
 /// Read every ring's current and retained previous root.
 async fn refresh(
-    api: &subxt::OnlineClient<chain_types::PeopleConfig>,
+    api: &subxt::OnlineClient<PeopleConfig>,
     collection: [u8; 32],
 ) -> anyhow::Result<Snapshot> {
     use anyhow::Context as _;
 
     let at = api.at_current_block().await?;
 
-    let info = at
-        .storage()
-        .try_fetch(people::storage().members().collections(), (collection,))
+    let domain = ring_size(&at, collection)
         .await?
         .context("collection not found on chain")?
-        .decode()?;
-    let domain = match info.ring_size {
-        RingExponent::R2e9 => RingDomainSize::Domain11,
-        RingExponent::R2e10 => RingDomainSize::Domain12,
-        RingExponent::R2e14 => RingDomainSize::Domain16,
-    };
+        .domain();
 
     let current_ring = at
         .storage()
@@ -342,5 +378,81 @@ mod contract_tests {
         CONTRACT
             .check(&chain_types::metadata_arc())
             .unwrap_or_else(|error| panic!("vendored: {error}"));
+    }
+}
+
+#[cfg(test)]
+mod ring_size_tests {
+    use super::*;
+    use chain_fixtures::mock::{self, storage_key};
+    use chain_fixtures::People;
+    use subxt::dynamic::Value;
+    use subxt::ext::scale_encode::EncodeAsType as _;
+
+    const COLLECTION: [u8; 32] = PersonhoodCollection::PeopleLite.id();
+
+    /// A `CollectionInfo` with every field set, encoded as `fixture`'s runtime
+    /// stores it.
+    fn collection_info(fixture: People, ring_size: &str) -> Vec<u8> {
+        let metadata = fixture.metadata();
+        let ty = metadata
+            .pallet_by_name("Members")
+            .and_then(|pallet| pallet.storage())
+            .and_then(|storage| storage.entry_by_name("Collections"))
+            .unwrap()
+            .value_ty();
+        Value::named_composite([
+            (
+                "owner",
+                Value::unnamed_variant("Local", [Value::from_bytes([7; 32])]),
+            ),
+            ("mode", Value::unnamed_variant("AppendOnly", [])),
+            ("ring_size", Value::unnamed_variant(ring_size, [])),
+            (
+                "self_inclusion_delay",
+                Value::unnamed_variant("Some", [Value::u128(10)]),
+            ),
+        ])
+        .encode_as_type(ty, metadata.types())
+        .unwrap_or_else(|error| panic!("{fixture:?}: {error}"))
+    }
+
+    #[tokio::test]
+    async fn the_ring_size_is_read_by_field_name_on_every_runtime() {
+        for fixture in People::ALL {
+            for (name, expected) in [
+                ("R2e9", RingExponent::R2e9),
+                ("R2e10", RingExponent::R2e10),
+                ("R2e14", RingExponent::R2e14),
+            ] {
+                let key = storage_key(&fixture.metadata(), "Members", "Collections", (COLLECTION,));
+                let value = collection_info(fixture, name);
+                let (client, _rpc) = mock::client::<PeopleConfig>(fixture.bytes(), |builder| {
+                    mock::storage(builder, [(key, value)])
+                })
+                .await;
+                let at = client.at_current_block().await.unwrap();
+
+                assert_eq!(
+                    ring_size(&at, COLLECTION).await.unwrap(),
+                    Some(expected),
+                    "{fixture:?}"
+                );
+                assert_eq!(
+                    ring_size(&at, PersonhoodCollection::People.id())
+                        .await
+                        .unwrap(),
+                    None,
+                    "{fixture:?}: a collection the chain lacks"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn each_ring_size_has_its_domain() {
+        assert_eq!(RingExponent::R2e9.domain(), RingDomainSize::Domain11);
+        assert_eq!(RingExponent::R2e10.domain(), RingDomainSize::Domain12);
+        assert_eq!(RingExponent::R2e14.domain(), RingDomainSize::Domain16);
     }
 }

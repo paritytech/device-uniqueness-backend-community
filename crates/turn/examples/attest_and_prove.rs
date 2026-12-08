@@ -2,10 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use anyhow::{bail, Context as _};
-use chain_types::people;
-use chain_types::people::runtime_types::indiv_support::traits::reality::RingExponent;
 use chain_types::PeopleExtrinsicParamsBuilder;
 use rand::RngCore as _;
+use subxt::dynamic::{At as _, Value};
 use subxt::ext::codec::Decode as _;
 use verifiable::ring::bandersnatch::BandersnatchVrfVerifiable;
 use verifiable::ring::RingDomainSize;
@@ -70,13 +69,20 @@ async fn attest(rpc: &str, state_path: &str) -> anyhow::Result<()> {
 
     let api = chain_client::connect(rpc).await?;
     let at = api.at_current_block().await?;
-    let nonce_info = at
+    let account_info = at
         .storage()
-        .try_fetch(people::storage().system().account(), (attester_account,))
+        .try_fetch(
+            subxt::dynamic::storage::<_, Value>("System", "Account"),
+            (attester_account,),
+        )
         .await?
         .context("attester account not found on chain")?
         .decode()?;
-    let nonce = u64::from(nonce_info.nonce);
+    let nonce = account_info
+        .at("nonce")
+        .and_then(|nonce| nonce.as_u128())
+        .and_then(|nonce| u64::try_from(nonce).ok())
+        .context("System::Account has no nonce field")?;
     println!("attester nonce: {nonce}");
 
     let candidates: Vec<Candidate> = (0..3)
@@ -103,12 +109,16 @@ async fn attest(rpc: &str, state_path: &str) -> anyhow::Result<()> {
         let ownership = Vrf::sign(&secret, &msg)
             .map_err(|e| anyhow::anyhow!("bandersnatch ownership signature: {e:?}"))?;
 
-        let call = people::tx().people_lite().attest(
-            candidate,
-            people::runtime_types::sp_runtime::MultiSignature::Sr25519(candidate_sig),
-            ring_key,
-            ownership,
-            None,
+        let call = subxt::dynamic::tx(
+            "PeopleLite",
+            "attest",
+            vec![
+                Value::from_bytes(candidate.0),
+                Value::unnamed_variant("Sr25519", [Value::from_bytes(candidate_sig)]),
+                Value::from_bytes(ring_key),
+                Value::from_bytes(ownership),
+                Value::unnamed_variant("None", []),
+            ],
         );
         let params = PeopleExtrinsicParamsBuilder::new().nonce(nonce).build();
         let signed = api
@@ -164,17 +174,10 @@ async fn prove(rpc: &str, state_path: &str) -> anyhow::Result<()> {
     let api = chain_client::connect(rpc).await?;
     let at = api.at_current_block().await?;
 
-    let info = at
-        .storage()
-        .try_fetch(people::storage().members().collections(), (PEOPLE_LITE,))
+    let domain = turn::proof::roots::ring_size(&at, PEOPLE_LITE)
         .await?
         .context("people-lite collection not found")?
-        .decode()?;
-    let domain = match info.ring_size {
-        RingExponent::R2e9 => RingDomainSize::Domain11,
-        RingExponent::R2e10 => RingDomainSize::Domain12,
-        RingExponent::R2e14 => RingDomainSize::Domain16,
-    };
+        .domain();
 
     // Find the ring + included keys containing our member key.
     let current_ring = at

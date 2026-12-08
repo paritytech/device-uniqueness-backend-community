@@ -74,6 +74,11 @@ polkadot-test. Without it the indexer refuses to boot.
   contract still refuses a People runtime that declares one of these items
   with types the code would fail to encode or decode.
 
+- **`turn-api` reads a collection's ring size by field name** from
+  `Members::Collections` instead of through the generated People types, so its
+  proof roots no longer depend on the rest of that record (the owner, the ring
+  mode, the inclusion delay) matching the vendored metadata.
+
 - **`username-indexer` takes the People SS58 prefix from `PEOPLE_SS58_PREFIX`
   instead of the vendored People metadata.** It is required, with no default,
   and must be below 16384. Accounts still render with the People prefix, as

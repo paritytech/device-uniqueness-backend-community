@@ -2,12 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 use anyhow::{bail, Context as _};
-use chain_types::people;
-use chain_types::people::runtime_types::indiv_support::traits::reality::RingExponent;
 use subxt::ext::codec::Decode as _;
 use verifiable::ring::ark_vrf::ring::SrsLookup as _;
 use verifiable::ring::bandersnatch::{BandersnatchProverCache, BandersnatchVrfVerifiable};
-use verifiable::ring::{ProverCache as _, RingDomainSize, StaticChunk};
+use verifiable::ring::{ProverCache as _, StaticChunk};
 use verifiable::GenerateVerifiable as _;
 
 type Members = <BandersnatchVrfVerifiable as verifiable::GenerateVerifiable>::Members;
@@ -27,18 +25,11 @@ async fn main() -> anyhow::Result<()> {
         .context("connecting to the People Chain RPC")?;
     let at = api.at_current_block().await?;
 
-    let info = at
-        .storage()
-        .try_fetch(people::storage().members().collections(), (collection,))
+    let ring_size = turn::proof::roots::ring_size(&at, collection)
         .await?
-        .context("collection not found on chain")?
-        .decode()?;
-    let domain = match info.ring_size {
-        RingExponent::R2e9 => RingDomainSize::Domain11,
-        RingExponent::R2e10 => RingDomainSize::Domain12,
-        RingExponent::R2e14 => RingDomainSize::Domain16,
-    };
-    println!("ring_size {:?} -> {domain:?}", info.ring_size);
+        .context("collection not found on chain")?;
+    let domain = ring_size.domain();
+    println!("ring_size {ring_size:?} -> {domain:?}");
 
     // RingKeysStatus { total: u32, included: u32, immutable_since: Option<u64> }
     let status_addr = subxt::dynamic::storage::<([u8; 32], u32), subxt::ext::scale_value::Value>(
