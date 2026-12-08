@@ -290,23 +290,33 @@ fn check_policy(
         }
     }
 
-    let [signing_digest] = description.signing_digests.as_slice() else {
-        return Err(KeyAttestError::SigningDigest(format!(
-            "expected one attested digest, got {}",
-            description.signing_digests.len()
-        )));
+    // Keystore can attest more than one digest: every signer of a multi-signer
+    // APK, or the certificates of a key-rotation lineage. Each one listed had to
+    // sign the APK or the rotation, so one configured digest among them is
+    // enough to show the app is ours.
+    if description.signing_digests.is_empty() {
+        return Err(KeyAttestError::SigningDigest(
+            "no attested digest".to_string(),
+        ));
+    }
+    let configured = |attested: &Vec<u8>| {
+        params
+            .playstore_digests
+            .iter()
+            .chain(params.website_digests)
+            .any(|d| d == attested.as_slice())
     };
-    if params
-        .playstore_digests
-        .iter()
-        .chain(params.website_digests)
-        .any(|d| d == signing_digest.as_slice())
-    {
+    if description.signing_digests.iter().any(configured) {
         Ok(())
     } else {
+        let attested: Vec<String> = description
+            .signing_digests
+            .iter()
+            .map(hex::encode)
+            .collect();
         Err(KeyAttestError::SigningDigest(format!(
-            "unknown digest {}",
-            hex::encode(signing_digest)
+            "unknown digests {}",
+            attested.join(",")
         )))
     }
 }
@@ -668,19 +678,21 @@ mod tests {
         assert!(matches!(
             check_policy(&no_digest, &params),
             Err(KeyAttestError::SigningDigest(ref reason))
-                if reason == "expected one attested digest, got 0"
+                if reason == "no attested digest"
         ));
-        let mut mixed_known = make(1, 1, true, 0);
-        mixed_known.signing_digests.push(input.website.to_vec());
+        // A rotation lineage attests the previous and the new certificate.
+        let mut lineage = make(1, 1, true, 0);
+        lineage.signing_digests.insert(0, vec![0x77; 32]);
+        assert!(matches!(check_policy(&lineage, &params), Ok(())));
+        let mut both_known = make(1, 1, true, 0);
+        both_known.signing_digests.push(input.website.to_vec());
+        assert!(matches!(check_policy(&both_known, &params), Ok(())));
+        let mut none_known = make(1, 1, true, 0);
+        none_known.signing_digests = vec![vec![0x77; 32], vec![0x88; 32]];
         assert!(matches!(
-            check_policy(&mixed_known, &params),
-            Err(KeyAttestError::SigningDigest(_))
-        ));
-        let mut mixed_unknown = make(1, 1, true, 0);
-        mixed_unknown.signing_digests.push(vec![0x77; 32]);
-        assert!(matches!(
-            check_policy(&mixed_unknown, &params),
-            Err(KeyAttestError::SigningDigest(_))
+            check_policy(&none_known, &params),
+            Err(KeyAttestError::SigningDigest(ref reason))
+                if *reason == format!("unknown digests {},{}", hex::encode([0x77u8; 32]), hex::encode([0x88u8; 32]))
         ));
         assert!(matches!(
             check_policy(&make(0, 1, true, 0), &params),

@@ -20,7 +20,9 @@ polkadot-test. Without it the indexer refuses to boot.
   and Android 17+ the new one; list both so neither is rejected with
   `APK_FINGERPRINT_MISMATCH`. Every listed Play digest counts toward
   `appFromOfficialStore`. The list applies to Play Integrity, key attestation
-  and Widevine evidence alike. A single value works as before; a blank or
+  and Widevine evidence alike. Key attestation and Widevine accept a
+  certificate that attests several digests, such as a rotation lineage, when
+  any of them is listed. A single value works as before; a blank or
   malformed entry (`a,,b`, a trailing comma) fails at boot.
 
 ### Changed
