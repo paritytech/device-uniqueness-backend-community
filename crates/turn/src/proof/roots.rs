@@ -4,7 +4,10 @@
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use chain_types::contract::{Contract, Item, Requirement};
+use chain_types::contract::{
+    all_generated, field_type, storage_key_takes, storage_value_type, variants_include, Contract,
+    Item, Requirement,
+};
 use chain_types::PeopleConfig;
 use subxt::ext::codec::Decode as _;
 use subxt::ext::scale_decode::DecodeAsType;
@@ -19,10 +22,28 @@ pub const CONTRACT: Contract = Contract {
     chain: "People",
     requirements: &[
         Requirement::One(Item::storage("Members", "Collections", 1)),
+        COLLECTIONS_TYPES,
         Requirement::One(Item::storage("Members", "CurrentRingIndex", 1)),
         Requirement::One(Item::storage("Members", "Root", 2)),
         Requirement::One(Item::storage("Members", "OldRoots", 3)),
     ],
+};
+
+/// `Members::Collections` is keyed by a collection id, and its value has a
+/// `ring_size` field that decodes as [`RingExponent`]: [`ring_size`] reads it
+/// by name and skips the rest of the record.
+const COLLECTIONS_TYPES: Requirement = Requirement::Check {
+    name: "Members::Collections types",
+    check: |metadata| {
+        let key = storage_key_takes(metadata, "Members", "Collections", &[0_u8; 32]);
+        let ring_size =
+            storage_value_type(metadata, "Members", "Collections").map_or(Ok(()), |value| {
+                let ring_size = field_type(metadata.types(), value, &["ring_size"])?;
+                variants_include(metadata.types(), ring_size, RingExponent::NAMES)
+                    .map_err(|error| format!("Members::Collections' ring_size: {error}"))
+            });
+        all_generated([key, ring_size])
+    },
 };
 
 /// The People Chain client pinned to one block.
@@ -45,6 +66,10 @@ pub enum RingExponent {
 }
 
 impl RingExponent {
+    /// The variant names the runtime must declare, as [`RingExponent`] decodes
+    /// them.
+    const NAMES: &[&str] = &["R2e9", "R2e10", "R2e14"];
+
     /// The verifier's domain for a ring of this size.
     #[must_use]
     pub const fn domain(self) -> RingDomainSize {
@@ -366,7 +391,7 @@ async fn refresh(
 
 #[cfg(test)]
 mod contract_tests {
-    use super::CONTRACT;
+    use super::*;
 
     #[test]
     fn every_people_runtime_meets_the_contract() {
@@ -378,6 +403,38 @@ mod contract_tests {
         CONTRACT
             .check(&chain_types::metadata_arc())
             .unwrap_or_else(|error| panic!("vendored: {error}"));
+    }
+
+    /// The type check refuses a runtime whose `Members::Collections` the
+    /// refresher would read with the wrong types: here, each recorded runtime
+    /// held to the wrong types.
+    #[test]
+    fn a_collection_type_the_code_does_not_read_is_refused() {
+        for fixture in chain_fixtures::People::ALL {
+            let metadata = fixture.metadata();
+            let types = metadata.types();
+            let value = storage_value_type(&metadata, "Members", "Collections")
+                .unwrap_or_else(|| panic!("{fixture:?}: no Members::Collections"));
+            let ring_size = field_type(types, value, &["ring_size"])
+                .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+
+            assert!(
+                field_type(types, value, &["ring_sizes"]).is_err(),
+                "{fixture:?}"
+            );
+            assert!(
+                variants_include(types, ring_size, &["R2e9", "R2e15"]).is_err(),
+                "{fixture:?}: a variant the runtime lacks"
+            );
+            assert!(
+                variants_include(types, value, RingExponent::NAMES).is_err(),
+                "{fixture:?}: a record is not an enum"
+            );
+            assert!(
+                storage_key_takes(&metadata, "Members", "Collections", &0_u32).is_err(),
+                "{fixture:?}"
+            );
+        }
     }
 }
 

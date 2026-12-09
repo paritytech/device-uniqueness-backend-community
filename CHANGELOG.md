@@ -77,7 +77,9 @@ polkadot-test. Without it the indexer refuses to boot.
 - **`turn-api` reads a collection's ring size by field name** from
   `Members::Collections` instead of through the generated People types, so its
   proof roots no longer depend on the rest of that record (the owner, the ring
-  mode, the inclusion delay) matching the vendored metadata.
+  mode, the inclusion delay) matching the vendored metadata. Its boot-time
+  contract still refuses a People runtime whose `Members::Collections` has no
+  `ring_size` field with the three ring sizes the code decodes.
 
 - **`username-indexer` takes the People SS58 prefix from `PEOPLE_SS58_PREFIX`
   instead of the vendored People metadata.** It is required, with no default,

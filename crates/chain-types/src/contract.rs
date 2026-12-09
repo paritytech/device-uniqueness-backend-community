@@ -32,9 +32,9 @@
 //! An item the code reads dynamically is held to the types it reads it with
 //! instead: a [`Requirement::Check`] built from [`storage_key_takes`],
 //! [`storage_value_reads_as`] and [`constant_reads_as`] (or [`field_type`],
-//! [`is_unsigned`] and [`is_sequence`], for a value read field by field)
-//! refuses a runtime whose keys or values the code would fail to encode or
-//! decode.
+//! [`is_unsigned`], [`is_sequence`] and [`variants_include`], for a value read
+//! field by field) refuses a runtime whose keys or values the code would fail
+//! to encode or decode.
 
 use std::fmt;
 
@@ -434,8 +434,8 @@ pub fn generated_constant(
     )
 }
 
-/// Joins the failures of several `generated_*` checks into one, for a
-/// [`Requirement::Check`].
+/// Joins the failures of several checks (`generated_*` or type checks) into
+/// one, for a [`Requirement::Check`].
 pub fn all_generated(checks: impl IntoIterator<Item = Result<(), String>>) -> Result<(), String> {
     let failures: Vec<String> = checks.into_iter().filter_map(Result::err).collect();
     if failures.is_empty() {
@@ -592,6 +592,37 @@ pub fn is_sequence(types: &PortableRegistry, type_id: u32) -> bool {
             .map(|ty| &ty.type_def),
         Some(TypeDef::Sequence(_))
     )
+}
+
+/// Why `type_id` is not an enum with a field-less variant of each of `names`,
+/// newtypes looked through: what a unit enum the code decodes by variant name
+/// needs. Other variants the runtime declares are ignored.
+pub fn variants_include(
+    types: &PortableRegistry,
+    type_id: u32,
+    names: &[&str],
+) -> Result<(), String> {
+    let Some(TypeDef::Variant(variant)) = types
+        .resolve(unwrap_newtypes(types, type_id))
+        .map(|ty| &ty.type_def)
+    else {
+        return Err("not an enum".to_owned());
+    };
+    let missing: Vec<&str> = names
+        .iter()
+        .copied()
+        .filter(|name| {
+            !variant
+                .variants
+                .iter()
+                .any(|declared| declared.name == *name && declared.fields.is_empty())
+        })
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("no field-less variant {}", missing.join(", ")))
+    }
 }
 
 fn generated(
