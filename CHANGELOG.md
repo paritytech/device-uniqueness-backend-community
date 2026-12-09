@@ -81,7 +81,9 @@ polkadot-test. Without it the indexer refuses to boot.
   batch (`Utility.force_batch` of `ProofOfInk.set_invite_ticket`, wrapped in
   `Proxy.proxy` with `force_proxy_type` `Any` when signing as a proxy) is
   encoded against the live types. A People upgrade that changes another
-  pallet's calls no longer breaks every refill.
+  pallet's calls no longer breaks every refill. Its boot-time contract still
+  refuses a People runtime whose quota, balance or ticket batch the pool would
+  fail to read or encode.
 
 - **`username-indexer` takes the People SS58 prefix from `PEOPLE_SS58_PREFIX`
   instead of the vendored People metadata.** It is required, with no default,

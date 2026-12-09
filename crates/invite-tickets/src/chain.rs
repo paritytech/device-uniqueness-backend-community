@@ -3,7 +3,10 @@
 
 use anyhow::Context as _;
 use chain_client::WriterSigner;
-use chain_types::contract::{Contract, Item, Requirement, PEOPLE_SIGNING};
+use chain_types::contract::{
+    all_checks, field_type, is_unsigned, storage_key_takes, storage_value_reads_as,
+    storage_value_type, Contract, Item, Requirement, PEOPLE_SIGNING,
+};
 use chain_types::{PeopleConfig, PeopleExtrinsicParamsBuilder};
 use subxt::dynamic::{At as _, Value};
 use subxt::tx::{DynamicPayload, TransactionStatus};
@@ -25,6 +28,8 @@ const POOL: Contract = Contract {
             &["real", "force_proxy_type", "call"],
         )),
         Requirement::One(Item::storage("System", "Account", 1)),
+        ACCOUNT_TYPES,
+        BATCH_ENCODES,
         Requirement::One(Item::event("System", "ExtrinsicFailed")),
         Requirement::One(Item::event("Utility", "ItemCompleted")),
         Requirement::One(Item::event("Utility", "ItemFailed")),
@@ -39,8 +44,97 @@ const PROOF_OF_INK: Contract = Contract {
     requirements: &[
         Requirement::One(Item::storage("ProofOfInk", "AvailableInvites", 1)),
         Requirement::One(Item::call("ProofOfInk", "set_invite_ticket", &["ticket"])),
+        PROOF_OF_INK_TYPES,
     ],
 };
+
+// The types the pool reads and encodes these items with. An item the runtime
+// lacks passes here: the item itself reports it.
+
+/// An account, as the checks below encode one.
+const SAMPLE_ACCOUNT: AccountId32 = AccountId32([0; 32]);
+
+/// `System::Account` is keyed by account, and its value has an unsigned
+/// `data.free`, the balance [`PeopleChain::free_balance`] reads out of it.
+const ACCOUNT_TYPES: Requirement = Requirement::Check {
+    name: "System::Account types",
+    check: |metadata| {
+        let free = storage_value_type(metadata, "System", "Account").map_or(Ok(()), |value| {
+            let free = field_type(metadata.types(), value, &["data", "free"])?;
+            if is_unsigned(metadata.types(), free) {
+                Ok(())
+            } else {
+                Err("System::Account's data.free is not an unsigned integer".to_owned())
+            }
+        });
+        all_checks([
+            storage_key_takes(metadata, "System", "Account", &SAMPLE_ACCOUNT),
+            free,
+        ])
+    },
+};
+
+/// The batch [`ticket_batch_tx`] builds encodes against the live calls: a
+/// `Utility.force_batch`, alone or wrapped in `Proxy.proxy` for an account with
+/// `force_proxy_type` `Some(Any)`. Checked empty: [`PROOF_OF_INK_TYPES`] checks
+/// the calls it carries.
+const BATCH_ENCODES: Requirement = Requirement::Check {
+    name: "ticket batch encoding",
+    check: |metadata| {
+        let has = |pallet| metadata.pallet_by_name(pallet).is_some();
+        let direct =
+            has("Utility").then(|| encodes(metadata, &ticket_batch_tx(&[], Dim::ProofOfInk, None)));
+        let proxied = (has("Utility") && has("Proxy")).then(|| {
+            encodes(
+                metadata,
+                &ticket_batch_tx(&[], Dim::ProofOfInk, Some(&SAMPLE_ACCOUNT)),
+            )
+        });
+        all_checks(direct.into_iter().chain(proxied))
+    },
+};
+
+/// `ProofOfInk::AvailableInvites` is keyed by account and read as a `u32`, and
+/// a batch of `set_invite_ticket` calls for an account encodes.
+const PROOF_OF_INK_TYPES: Requirement = Requirement::Check {
+    name: "ProofOfInk types",
+    check: |metadata| {
+        let has = |pallet| metadata.pallet_by_name(pallet).is_some();
+        let ticket = (has("ProofOfInk") && has("Utility")).then(|| {
+            encodes(
+                metadata,
+                &ticket_batch_tx(&[SAMPLE_ACCOUNT], Dim::ProofOfInk, None),
+            )
+        });
+        all_checks(
+            [
+                storage_key_takes(metadata, "ProofOfInk", "AvailableInvites", &SAMPLE_ACCOUNT),
+                storage_value_reads_as(metadata, "ProofOfInk", "AvailableInvites", &0_u32),
+            ]
+            .into_iter()
+            .chain(ticket),
+        )
+    },
+};
+
+/// Why `payload` does not encode against `metadata`'s calls.
+fn encodes(metadata: &subxt::Metadata, payload: &DynamicPayload<Vec<Value>>) -> Result<(), String> {
+    subxt::ext::frame_decode::extrinsics::encode_call_data(
+        payload.pallet_name(),
+        payload.call_name(),
+        payload.call_data(),
+        metadata,
+        metadata.types(),
+    )
+    .map(drop)
+    .map_err(|error| {
+        format!(
+            "{}::{} does not encode as the code builds it: {error}",
+            payload.pallet_name(),
+            payload.call_name()
+        )
+    })
+}
 
 /// What the pool relies on in the People runtime when it mints `dims`.
 #[must_use]
@@ -235,12 +329,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_runtime_with_invites_meets_the_contract_for_every_dim() {
-        chain_types::contract::check_all(
-            &chain_fixtures::People::NextPeoplePaseo3006000.metadata(),
-            &contracts(&[Dim::ProofOfInk]),
-        )
-        .unwrap();
+    fn every_runtime_with_invites_meets_the_contract_for_every_dim() {
+        for fixture in runtimes_with_invites() {
+            chain_types::contract::check_all(&fixture.metadata(), &contracts(&[Dim::ProofOfInk]))
+                .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+        }
     }
 
     /// The recorded runtimes that have `ProofOfInk`.
@@ -412,6 +505,52 @@ mod tests {
                 0,
                 "{fixture:?}"
             );
+        }
+    }
+
+    #[test]
+    fn every_people_runtime_meets_the_pool_contract() {
+        for fixture in chain_fixtures::People::ALL {
+            chain_types::contract::check_all(&fixture.metadata(), &[POOL])
+                .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+        }
+        chain_types::contract::check_all(&chain_types::metadata_arc(), &[POOL])
+            .unwrap_or_else(|error| panic!("vendored: {error}"));
+    }
+
+    /// The type checks refuse a runtime whose items the pool would read or
+    /// encode with the wrong types: here, each recorded runtime held to the
+    /// wrong types.
+    #[test]
+    fn a_type_the_code_does_not_read_is_refused() {
+        for fixture in runtimes_with_invites() {
+            let metadata = fixture.metadata();
+            let account = storage_value_type(&metadata, "System", "Account")
+                .unwrap_or_else(|| panic!("{fixture:?}: no System::Account"));
+            assert!(
+                field_type(metadata.types(), account, &["data", "nope"]).is_err(),
+                "{fixture:?}"
+            );
+            assert!(
+                storage_key_takes(&metadata, "System", "Account", &0_u32).is_err(),
+                "{fixture:?}"
+            );
+            assert!(
+                storage_key_takes(&metadata, "ProofOfInk", "AvailableInvites", &0_u32).is_err(),
+                "{fixture:?}"
+            );
+            assert!(
+                storage_value_reads_as(
+                    &metadata,
+                    "ProofOfInk",
+                    "AvailableInvites",
+                    &SAMPLE_ACCOUNT
+                )
+                .is_err(),
+                "{fixture:?}"
+            );
+            let not_a_batch = subxt::dynamic::tx("Utility", "force_batch", vec![Value::u128(1)]);
+            assert!(encodes(&metadata, &not_a_batch).is_err(), "{fixture:?}");
         }
     }
 
