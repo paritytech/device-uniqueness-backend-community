@@ -10,9 +10,8 @@
 //! neither.
 
 use chain_types::contract::{
-    constant_reads_as, field_type, is_sequence, is_unsigned, storage_key_takes,
-    storage_value_reads_as, storage_value_type, Contract, Item, Requirement, Shape,
-    ASSET_HUB_SIGNING, PEOPLE_SIGNING,
+    constant_reads_as, is_sequence, storage_key_takes, storage_value_reads_as, storage_value_type,
+    Contract, Item, Requirement, Shape, ACCOUNT_TYPES, ASSET_HUB_SIGNING, PEOPLE_SIGNING,
 };
 use subxt::utils::AccountId32;
 
@@ -93,26 +92,6 @@ const ALLOWANCE_TYPES: Requirement = Requirement::Check {
                 &SAMPLE_ACCOUNT,
             ),
             storage_value_reads_as(metadata, "PeopleLite", "AttestationAllowance", &0_u32),
-        ])
-    },
-};
-
-/// `System::Account` is keyed by account, and its value has an unsigned
-/// `data.free`, the balance the code reads out of it.
-const ACCOUNT_TYPES: Requirement = Requirement::Check {
-    name: "System::Account types",
-    check: |metadata| {
-        let free = storage_value_type(metadata, "System", "Account").map_or(Ok(()), |value| {
-            let free = field_type(metadata.types(), value, &["data", "free"])?;
-            if is_unsigned(metadata.types(), free) {
-                Ok(())
-            } else {
-                Err("System::Account's data.free is not an unsigned integer".to_owned())
-            }
-        });
-        all([
-            storage_key_takes(metadata, "System", "Account", &SAMPLE_ACCOUNT),
-            free,
         ])
     },
 };
@@ -324,6 +303,7 @@ pub const WRITER_ASSET_HUB_SETTLE: Contract = Contract {
 #[cfg(test)]
 mod tests {
     use chain_fixtures::{AssetHub, People};
+    use chain_types::contract::field_type;
 
     use super::*;
 

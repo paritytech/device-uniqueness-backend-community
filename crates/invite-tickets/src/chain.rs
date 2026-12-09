@@ -4,11 +4,11 @@
 use anyhow::Context as _;
 use chain_client::WriterSigner;
 use chain_types::contract::{
-    all_checks, field_type, is_unsigned, storage_key_takes, storage_value_reads_as,
-    storage_value_type, Contract, Item, Requirement, PEOPLE_SIGNING,
+    all_checks, storage_key_takes, storage_value_reads_as, Contract, Item, Requirement,
+    ACCOUNT_TYPES, PEOPLE_SIGNING,
 };
 use chain_types::{PeopleConfig, PeopleExtrinsicParamsBuilder};
-use subxt::dynamic::{At as _, Value};
+use subxt::dynamic::Value;
 use subxt::tx::{DynamicPayload, TransactionStatus};
 use subxt::utils::AccountId32;
 use subxt::OnlineClient;
@@ -53,26 +53,6 @@ const PROOF_OF_INK: Contract = Contract {
 
 /// An account, as the checks below encode one.
 const SAMPLE_ACCOUNT: AccountId32 = AccountId32([0; 32]);
-
-/// `System::Account` is keyed by account, and its value has an unsigned
-/// `data.free`, the balance [`PeopleChain::free_balance`] reads out of it.
-const ACCOUNT_TYPES: Requirement = Requirement::Check {
-    name: "System::Account types",
-    check: |metadata| {
-        let free = storage_value_type(metadata, "System", "Account").map_or(Ok(()), |value| {
-            let free = field_type(metadata.types(), value, &["data", "free"])?;
-            if is_unsigned(metadata.types(), free) {
-                Ok(())
-            } else {
-                Err("System::Account's data.free is not an unsigned integer".to_owned())
-            }
-        });
-        all_checks([
-            storage_key_takes(metadata, "System", "Account", &SAMPLE_ACCOUNT),
-            free,
-        ])
-    },
-};
 
 /// The batch [`ticket_batch_tx`] builds encodes against the live calls: a
 /// `Utility.force_batch`, alone or wrapped in `Proxy.proxy` for an account with
@@ -200,16 +180,7 @@ impl PeopleChain {
     /// second, independent budget from the invite quota: the quota authorises
     /// the ticket, the balance pays the fee.
     pub async fn free_balance(&self, account: &AccountId32) -> anyhow::Result<u128> {
-        let at = self.client.at_current_block().await?;
-        let address = subxt::dynamic::storage::<_, Value>("System", "Account");
-        let Some(info) = at.storage().try_fetch(address, (*account,)).await? else {
-            return Ok(0);
-        };
-        info.decode()?
-            .at("data")
-            .and_then(|data| data.at("free"))
-            .and_then(|free| free.as_u128())
-            .context("System::Account has no data.free field")
+        chain_client::free_balance(&self.client, account.0).await
     }
 
     /// Sign and submit one `Utility.force_batch` of `set_invite_ticket` calls
@@ -518,39 +489,147 @@ mod tests {
             .unwrap_or_else(|error| panic!("vendored: {error}"));
     }
 
-    /// The type checks refuse a runtime whose items the pool would read or
-    /// encode with the wrong types: here, each recorded runtime held to the
-    /// wrong types.
+    /// `fixture`'s runtime with `edit` applied to its metadata.
+    fn reshaped(
+        fixture: chain_fixtures::People,
+        edit: impl FnOnce(&mut subxt::ext::frame_metadata::v16::RuntimeMetadataV16),
+    ) -> subxt::Metadata {
+        use subxt::ext::codec::{Decode as _, Encode as _};
+        use subxt::ext::frame_metadata::{RuntimeMetadata, RuntimeMetadataPrefixed};
+
+        let mut prefixed = RuntimeMetadataPrefixed::decode(&mut &fixture.bytes()[..]).unwrap();
+        let RuntimeMetadata::V16(metadata) = &mut prefixed.1 else {
+            panic!("{fixture:?}: fixtures are V16 metadata");
+        };
+        edit(metadata);
+        subxt::Metadata::decode_from(&prefixed.encode()[..]).unwrap()
+    }
+
+    /// A runtime that keeps every item the pool uses, by name, but declares
+    /// one with types the pool cannot read or encode is refused at connect, by
+    /// the type check that covers that item and no other.
     #[test]
-    fn a_type_the_code_does_not_read_is_refused() {
+    fn a_runtime_with_items_of_other_types_is_refused_by_each_type_check() {
+        use scale_info::{form::PortableForm, TypeDef, TypeDefPrimitive};
+        use subxt::ext::frame_metadata::v16::{PalletMetadata, StorageEntryType};
+
+        fn primitive(
+            metadata: &subxt::ext::frame_metadata::v16::RuntimeMetadataV16,
+            want: TypeDefPrimitive,
+        ) -> u32 {
+            metadata
+                .types
+                .types
+                .iter()
+                .find(|ty| ty.ty.type_def == TypeDef::Primitive(want.clone()))
+                .expect("the registry has the primitive")
+                .id
+        }
+        fn pallet<'a>(
+            metadata: &'a mut subxt::ext::frame_metadata::v16::RuntimeMetadataV16,
+            name: &str,
+        ) -> &'a mut PalletMetadata<PortableForm> {
+            metadata
+                .pallets
+                .iter_mut()
+                .find(|pallet| pallet.name == name)
+                .unwrap_or_else(|| panic!("no pallet {name}"))
+        }
+        fn set_value(
+            metadata: &mut subxt::ext::frame_metadata::v16::RuntimeMetadataV16,
+            pallet_name: &str,
+            entry: &str,
+            to: u32,
+        ) {
+            let entry = pallet(metadata, pallet_name)
+                .storage
+                .as_mut()
+                .unwrap()
+                .entries
+                .iter_mut()
+                .find(|item| item.name == entry)
+                .unwrap();
+            let StorageEntryType::Map { value, .. } = &mut entry.ty else {
+                panic!("{pallet_name}::{} is a map", entry.name);
+            };
+            *value = to.into();
+        }
+        /// Repoints `call`'s first argument at `to`. The call enum belongs to
+        /// its pallet alone, so nothing else changes.
+        fn set_argument(
+            metadata: &mut subxt::ext::frame_metadata::v16::RuntimeMetadataV16,
+            pallet_name: &str,
+            call: &str,
+            to: u32,
+        ) {
+            let calls = pallet(metadata, pallet_name).calls.as_ref().unwrap().ty.id;
+            let ty = metadata
+                .types
+                .types
+                .iter_mut()
+                .find(|ty| ty.id == calls)
+                .unwrap();
+            let TypeDef::Variant(variants) = &mut ty.ty.type_def else {
+                panic!("{pallet_name}'s calls are an enum");
+            };
+            variants
+                .variants
+                .iter_mut()
+                .find(|variant| variant.name == call)
+                .unwrap()
+                .fields[0]
+                .ty = to.into();
+        }
+
+        type Edit = fn(&mut subxt::ext::frame_metadata::v16::RuntimeMetadataV16);
+        let cases: [(&str, Edit, &[&str]); 4] = [
+            (
+                "System::Account without data.free",
+                |metadata| {
+                    let to = primitive(metadata, TypeDefPrimitive::U32);
+                    set_value(metadata, "System", "Account", to);
+                },
+                &["System::Account types"],
+            ),
+            (
+                "force_batch taking a u32",
+                |metadata| {
+                    let to = primitive(metadata, TypeDefPrimitive::U32);
+                    set_argument(metadata, "Utility", "force_batch", to);
+                },
+                // The ticket check encodes its ticket inside a batch too.
+                &["ticket batch encoding", "ProofOfInk types"],
+            ),
+            (
+                "AvailableInvites holding a bool",
+                |metadata| {
+                    let to = primitive(metadata, TypeDefPrimitive::Bool);
+                    set_value(metadata, "ProofOfInk", "AvailableInvites", to);
+                },
+                &["ProofOfInk types"],
+            ),
+            (
+                "set_invite_ticket taking a u32",
+                |metadata| {
+                    let to = primitive(metadata, TypeDefPrimitive::U32);
+                    set_argument(metadata, "ProofOfInk", "set_invite_ticket", to);
+                },
+                &["ProofOfInk types"],
+            ),
+        ];
         for fixture in runtimes_with_invites() {
-            let metadata = fixture.metadata();
-            let account = storage_value_type(&metadata, "System", "Account")
-                .unwrap_or_else(|| panic!("{fixture:?}: no System::Account"));
-            assert!(
-                field_type(metadata.types(), account, &["data", "nope"]).is_err(),
-                "{fixture:?}"
-            );
-            assert!(
-                storage_key_takes(&metadata, "System", "Account", &0_u32).is_err(),
-                "{fixture:?}"
-            );
-            assert!(
-                storage_key_takes(&metadata, "ProofOfInk", "AvailableInvites", &0_u32).is_err(),
-                "{fixture:?}"
-            );
-            assert!(
-                storage_value_reads_as(
-                    &metadata,
-                    "ProofOfInk",
-                    "AvailableInvites",
-                    &SAMPLE_ACCOUNT
-                )
-                .is_err(),
-                "{fixture:?}"
-            );
-            let not_a_batch = subxt::dynamic::tx("Utility", "force_batch", vec![Value::u128(1)]);
-            assert!(encodes(&metadata, &not_a_batch).is_err(), "{fixture:?}");
+            for (shape, edit, checks) in cases {
+                let metadata = reshaped(fixture, edit);
+                let error =
+                    chain_types::contract::check_all(&metadata, &contracts(&[Dim::ProofOfInk]))
+                        .unwrap_err();
+                let failed: Vec<&str> = error
+                    .failures
+                    .iter()
+                    .map(|line| line.split(": ").next().unwrap())
+                    .collect();
+                assert_eq!(failed, checks, "{fixture:?}, {shape}: {error}");
+            }
         }
     }
 

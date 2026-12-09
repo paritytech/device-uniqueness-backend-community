@@ -361,20 +361,7 @@ impl AssetHub {
     }
 
     pub async fn free_balance(&self, account: [u8; 32]) -> anyhow::Result<u128> {
-        let at = self.client.at_current_block().await?;
-        let address = subxt::dynamic::storage::<_, Value>("System", "Account");
-        let info = at
-            .storage()
-            .try_fetch(address, (AccountId32(account),))
-            .await?;
-        let Some(info) = info else { return Ok(0) };
-        let value = info.decode()?;
-        let free = value
-            .at("data")
-            .and_then(|data| data.at("free"))
-            .and_then(|free| free.as_u128())
-            .context("System::Account has no data.free field")?;
-        Ok(free)
+        chain_client::free_balance(&self.client, account).await
     }
 
     /// The gateway limits in force at the current block. Read per pass rather

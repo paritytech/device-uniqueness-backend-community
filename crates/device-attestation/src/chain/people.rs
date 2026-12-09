@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use anyhow::Context as _;
 use chain_client::storage;
 use chain_types::PeopleConfig;
-use subxt::dynamic::{At as _, Value};
+use subxt::dynamic::Value;
 use subxt::{config::RpcConfigFor, utils::AccountId32, OnlineClient};
 use subxt_rpcs::{LegacyRpcMethods, RpcClient};
 
@@ -229,18 +229,7 @@ impl PeopleChain {
     }
 
     pub async fn free_balance(&self, account: [u8; 32]) -> anyhow::Result<u128> {
-        let at = self.client.at_current_block().await?;
-        let address = subxt::dynamic::storage::<_, Value>("System", "Account");
-        let info = at
-            .storage()
-            .try_fetch(address, (AccountId32(account),))
-            .await?;
-        let Some(info) = info else { return Ok(0) };
-        info.decode()?
-            .at("data")
-            .and_then(|data| data.at("free"))
-            .and_then(|free| free.as_u128())
-            .context("System::Account has no data.free field")
+        chain_client::free_balance(&self.client, account).await
     }
 
     pub async fn attestation_allowance(&self, account: [u8; 32]) -> anyhow::Result<u32> {

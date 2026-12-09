@@ -189,11 +189,9 @@ async fn report_runtime_version<T: subxt::Config>(
             vendored_spec_version = vendored,
             network = chain_types::NETWORK,
             vendored_metadata = chain_types::METADATA_FILE,
-            "live runtime and the vendored metadata disagree; refresh \
-             vendored_metadata, or check this build's DUB_NETWORK names the \
-             network this node belongs to — until then any signed call \
-             whose types changed is rejected as not compatible with the live \
-             chain"
+            "live runtime and the vendored metadata disagree; check this \
+             build's DUB_NETWORK names the network this node belongs to, or \
+             refresh vendored_metadata"
         ),
         _ => tracing::info!(
             chain,

@@ -359,6 +359,32 @@ pub const ASSET_HUB_SIGNING: Requirement = Requirement::Check {
     },
 };
 
+/// `System::Account` is keyed by account, and its value has an unsigned
+/// `data.free`, the balance `chain_client::free_balance` reads out of it. For
+/// roles that read a balance, on either chain.
+pub const ACCOUNT_TYPES: Requirement = Requirement::Check {
+    name: "System::Account types",
+    check: |metadata| {
+        let free = storage_value_type(metadata, "System", "Account").map_or(Ok(()), |value| {
+            let free = field_type(metadata.types(), value, &["data", "free"])?;
+            if is_unsigned(metadata.types(), free) {
+                Ok(())
+            } else {
+                Err("System::Account's data.free is not an unsigned integer".to_owned())
+            }
+        });
+        all_checks([
+            storage_key_takes(
+                metadata,
+                "System",
+                "Account",
+                &subxt::utils::AccountId32([0; 32]),
+            ),
+            free,
+        ])
+    },
+};
+
 /// Joins the failures of several type checks into one, for a
 /// [`Requirement::Check`].
 pub fn all_checks(checks: impl IntoIterator<Item = Result<(), String>>) -> Result<(), String> {
