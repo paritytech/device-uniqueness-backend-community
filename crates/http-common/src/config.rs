@@ -9,6 +9,19 @@ pub enum ConfigError {
     Invalid { key: &'static str, reason: String },
 }
 
+/// Whether the env var `key` holds a value: set and not blank, the same test
+/// [`required_var`] applies. For an optional var whose presence turns a
+/// feature on.
+#[must_use]
+pub fn is_set(key: &str) -> bool {
+    non_blank(std::env::var(key).ok().as_deref())
+}
+
+/// The pure half of [`is_set`].
+fn non_blank(raw: Option<&str>) -> bool {
+    raw.is_some_and(|value| !value.trim().is_empty())
+}
+
 /// Read a required env var, trimming and rejecting empty values.
 pub fn required_var(key: &'static str) -> Result<String, ConfigError> {
     let raw = std::env::var(key).map_err(|_| ConfigError::Missing(key))?;
@@ -159,6 +172,14 @@ fn jwt_verifier_from_values(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_non_blank_value_is_set() {
+        assert!(non_blank(Some("postgres://db")));
+        assert!(!non_blank(None));
+        assert!(!non_blank(Some("")));
+        assert!(!non_blank(Some("  \t")));
+    }
 
     #[test]
     fn rejects_zero_operational_values() {

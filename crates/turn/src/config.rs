@@ -177,7 +177,7 @@ fn provider_from_env() -> Result<ProviderConfig, ConfigError> {
             // boot on Cloudflare defaults it never configured and fail at
             // request time. Its own secret being present is unambiguous
             // evidence of intent, so say what to set instead.
-            if std::env::var("TURN_SECRET").is_ok_and(|value| !value.trim().is_empty()) {
+            if http_common::config::is_set("TURN_SECRET") {
                 return Err(ConfigError::Invalid {
                     key: "TURN_PROVIDER",
                     reason: "TURN_SECRET is set but the provider is cloudflare; \

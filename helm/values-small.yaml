@@ -80,10 +80,11 @@ docs:
   enabled: false
 
 secrets:
-  # One secret set, matching all-in-one's hand-enumerated `secretKeys` (plus the
-  # TURN credential its TURN_PROVIDER selects). The per-service entries must be
-  # absent: a secret left behind under a disabled workload is a credential
-  # nobody deploys and nobody rotates, and the chart rejects it.
+  # One secret set, matching all-in-one's hand-enumerated `secretKeys`, plus the
+  # optional ones this environment uses: the TURN credential its TURN_PROVIDER
+  # selects and, to serve claims, INVITE_TICKETS_DATABASE_URL. The per-service
+  # entries must be absent: a secret left behind under a disabled workload is a
+  # credential nobody deploys and nobody rotates, and the chart rejects it.
   all-in-one:
     DEVICE_ATTESTATION_DATABASE_URL: ref+vault://TODO/dub#DEVICE_ATTESTATION_DATABASE_URL
     INDEXER_DATABASE_URL: ref+vault://TODO/dub#INDEXER_DATABASE_URL

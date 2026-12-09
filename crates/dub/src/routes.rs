@@ -74,14 +74,14 @@ async fn fallback(request: Request) -> Response {
 
 #[cfg(test)]
 mod tests {
-    use axum::body::Body;
+    use axum::body::{to_bytes, Body, Bytes};
     use axum::extract::Request;
     use axum::http::StatusCode;
     use axum::routing::post;
     use axum::Router;
     use tower::ServiceExt as _;
 
-    use super::{merge, notify_prefix, table, Surfaces};
+    use super::{merge, not_found, notify_prefix, table, Surfaces};
 
     #[test]
     fn the_notify_row_is_a_bare_prefix() {
@@ -111,8 +111,9 @@ mod tests {
         }
     }
 
-    /// The claim path, answered by whichever router the test mounts.
-    async fn claim_status(invite_tickets: Option<Router>) -> StatusCode {
+    /// The claim path, answered by whichever router the test mounts: its
+    /// status and body.
+    async fn claim(invite_tickets: Option<Router>) -> (StatusCode, Bytes) {
         let app = merge(Surfaces {
             attestation: Router::new(),
             indexer: Router::new(),
@@ -125,12 +126,23 @@ mod tests {
             .uri("/api/v1/invitation-ticket/claim")
             .body(Body::empty())
             .expect("request");
-        app.oneshot(request).await.expect("infallible").status()
+        let response = app.oneshot(request).await.expect("infallible");
+        let status = response.status();
+        let body = to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        (status, body)
     }
 
+    /// Not axum's own empty 404: the catch-all's JSON body, as the edge
+    /// answers for an environment with no `invite-tickets-api`.
     #[tokio::test]
     async fn an_unmounted_invite_surface_answers_the_catch_all_404() {
-        assert_eq!(claim_status(None).await, StatusCode::NOT_FOUND);
+        let catch_all = to_bytes(not_found().await.into_body(), usize::MAX)
+            .await
+            .expect("body");
+        assert!(!catch_all.is_empty());
+        assert_eq!(claim(None).await, (StatusCode::NOT_FOUND, catch_all));
     }
 
     #[tokio::test]
@@ -139,9 +151,6 @@ mod tests {
             "/api/v1/invitation-ticket/claim",
             post(|| async { StatusCode::IM_A_TEAPOT }),
         );
-        assert_eq!(
-            claim_status(Some(invite_tickets)).await,
-            StatusCode::IM_A_TEAPOT
-        );
+        assert_eq!(claim(Some(invite_tickets)).await.0, StatusCode::IM_A_TEAPOT);
     }
 }

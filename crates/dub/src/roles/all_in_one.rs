@@ -163,7 +163,7 @@ pub async fn run() -> anyhow::Result<()> {
 /// path answers the catch-all 404, as on a deployment with no
 /// `invite-tickets-api`.
 fn invite_tickets_enabled() -> bool {
-    std::env::var("INVITE_TICKETS_DATABASE_URL").is_ok_and(|url| !url.trim().is_empty())
+    http_common::config::is_set("INVITE_TICKETS_DATABASE_URL")
 }
 
 fn docs_root() -> String {
