@@ -28,11 +28,20 @@
 //! role lists those items in a [`Requirement::Check`] built from
 //! [`generated_call`], [`generated_storage`] and [`generated_constant`], so
 //! such a runtime is refused when the role connects, not on the first use.
+//!
+//! An item the code reads dynamically is held to the types it reads it with
+//! instead: a [`Requirement::Check`] built from [`storage_key_takes`],
+//! [`storage_value_reads_as`] and [`constant_reads_as`] (or [`field_type`],
+//! [`is_unsigned`] and [`is_sequence`], for a value read field by field)
+//! refuses a runtime whose keys or values the code would fail to encode or
+//! decode.
 
 use std::fmt;
 
 use scale_info::form::PortableForm;
 use scale_info::{PortableRegistry, TypeDef};
+use subxt::ext::scale_decode::DecodeAsType;
+use subxt::ext::scale_encode::EncodeAsType;
 use subxt::Metadata;
 
 /// One thing a role uses in one pallet, or one runtime API method.
@@ -434,6 +443,155 @@ pub fn all_generated(checks: impl IntoIterator<Item = Result<(), String>>) -> Re
     } else {
         Err(failures.join("; "))
     }
+}
+
+/// The type ids of `pallet::entry`'s keys and value, or `None` for an entry
+/// the runtime lacks, which [`Item::storage`] reports.
+fn storage_types(metadata: &Metadata, pallet: &str, entry: &str) -> Option<(Vec<u32>, u32)> {
+    let entry = metadata
+        .pallet_by_name(pallet)?
+        .storage()?
+        .entry_by_name(entry)?;
+    Some((
+        entry.keys().map(|key| key.key_id).collect(),
+        entry.value_ty(),
+    ))
+}
+
+/// Why `pallet::entry`'s only key does not take `sample`, a key as the code
+/// passes it to a dynamic read. `Ok` for an entry the runtime lacks, which
+/// [`Item::storage`] reports.
+pub fn storage_key_takes(
+    metadata: &Metadata,
+    pallet: &str,
+    entry: &str,
+    sample: &impl EncodeAsType,
+) -> Result<(), String> {
+    let Some((keys, _)) = storage_types(metadata, pallet, entry) else {
+        return Ok(());
+    };
+    let [key] = keys[..] else {
+        return Err(format!(
+            "{pallet}::{entry} has {} key(s), the code reads it with 1",
+            keys.len()
+        ));
+    };
+    sample
+        .encode_as_type(key, metadata.types())
+        .map(drop)
+        .map_err(|error| format!("{pallet}::{entry}'s key does not take the code's: {error}"))
+}
+
+/// Why `pallet::entry`'s value does not read as `T`, the type the code decodes
+/// it into: `sample` must encode as the runtime's value type and decode back.
+/// `Ok` for an entry the runtime lacks, which [`Item::storage`] reports.
+pub fn storage_value_reads_as<T: EncodeAsType + DecodeAsType>(
+    metadata: &Metadata,
+    pallet: &str,
+    entry: &str,
+    sample: &T,
+) -> Result<(), String> {
+    let Some((_, value)) = storage_types(metadata, pallet, entry) else {
+        return Ok(());
+    };
+    let types = metadata.types();
+    sample
+        .encode_as_type(value, types)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| {
+            T::decode_as_type(&mut &bytes[..], value, types).map_err(|error| error.to_string())
+        })
+        .map(drop)
+        .map_err(|error| format!("{pallet}::{entry}'s value does not read as the code's: {error}"))
+}
+
+/// The type id of `pallet::entry`'s value, for a check of its shape that
+/// [`storage_value_reads_as`] cannot express, such as a field the code reads
+/// out of a dynamic value. `None` for an entry the runtime lacks.
+#[must_use]
+pub fn storage_value_type(metadata: &Metadata, pallet: &str, entry: &str) -> Option<u32> {
+    storage_types(metadata, pallet, entry).map(|(_, value)| value)
+}
+
+/// Why the constant `pallet::name` does not decode as `T`, the type the code
+/// reads it as. `Ok` for a constant the runtime lacks, which
+/// [`Item::constant`] reports.
+pub fn constant_reads_as<T: DecodeAsType>(
+    metadata: &Metadata,
+    pallet: &str,
+    name: &str,
+) -> Result<(), String> {
+    let Some(constant) = metadata
+        .pallet_by_name(pallet)
+        .and_then(|pallet| pallet.constant_by_name(name))
+    else {
+        return Ok(());
+    };
+    let mut value = constant.value();
+    T::decode_as_type(&mut value, constant.ty(), metadata.types())
+        .map(drop)
+        .map_err(|error| format!("{pallet}::{name} does not decode as the code's type: {error}"))
+}
+
+/// Resolves `type_id` through composites of one field (newtypes such as
+/// `BoundedVec`) to the type they wrap.
+fn unwrap_newtypes(types: &PortableRegistry, mut type_id: u32) -> u32 {
+    while let Some(TypeDef::Composite(composite)) = types.resolve(type_id).map(|ty| &ty.type_def) {
+        let [field] = &composite.fields[..] else {
+            break;
+        };
+        type_id = field.ty.id;
+    }
+    type_id
+}
+
+/// The type of the field `path` names inside `type_id`, one named field per
+/// step, newtypes looked through.
+pub fn field_type(types: &PortableRegistry, type_id: u32, path: &[&str]) -> Result<u32, String> {
+    let mut current = type_id;
+    for (depth, step) in path.iter().enumerate() {
+        let missing = || format!("no field {}", path[..=depth].join("."));
+        let Some(TypeDef::Composite(composite)) = types
+            .resolve(unwrap_newtypes(types, current))
+            .map(|ty| &ty.type_def)
+        else {
+            return Err(missing());
+        };
+        current = composite
+            .fields
+            .iter()
+            .find(|field| field.name.as_deref() == Some(*step))
+            .map(|field| field.ty.id)
+            .ok_or_else(missing)?;
+    }
+    Ok(current)
+}
+
+/// Whether `type_id` is an unsigned integer, compact or not, newtypes looked
+/// through: what a dynamic value's `as_u128` reads.
+#[must_use]
+pub fn is_unsigned(types: &PortableRegistry, type_id: u32) -> bool {
+    use scale_info::TypeDefPrimitive as P;
+    match types
+        .resolve(unwrap_newtypes(types, type_id))
+        .map(|ty| &ty.type_def)
+    {
+        Some(TypeDef::Primitive(P::U8 | P::U16 | P::U32 | P::U64 | P::U128)) => true,
+        Some(TypeDef::Compact(compact)) => is_unsigned(types, compact.type_param.id),
+        _ => false,
+    }
+}
+
+/// Whether `type_id` is a sequence, newtypes looked through: a value that
+/// starts with its compact length.
+#[must_use]
+pub fn is_sequence(types: &PortableRegistry, type_id: u32) -> bool {
+    matches!(
+        types
+            .resolve(unwrap_newtypes(types, type_id))
+            .map(|ty| &ty.type_def),
+        Some(TypeDef::Sequence(_))
+    )
 }
 
 fn generated(

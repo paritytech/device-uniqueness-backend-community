@@ -227,7 +227,9 @@ Operational invariants an agent must respect when touching the code.
   do not: `attest`'s consumer registration (`AttestShape`), the transaction extensions a signing
   role must encode, and every item a role still reads or calls through the generated API, which
   subxt refuses unless the live runtime declares it exactly as the vendored metadata does
-  (`generated_call` / `generated_storage` / `generated_constant`). A call that takes a
+  (`generated_call` / `generated_storage` / `generated_constant`), and every item a role reads
+  dynamically, held to the types the code encodes its keys and decodes its value with
+  (`storage_key_takes` / `storage_value_reads_as` / `constant_reads_as`). A call that takes a
   `RuntimeCall`, like the invite pool's `force_batch` and `proxy`, covers every call of the runtime,
   so almost any runtime upgrade fails that check until the role is rebuilt against new metadata. A role checks only the contracts for what it does (the api's People contract
   grows with `QUEUE_ENABLED`, the writer's Asset Hub one with `DOTNS_SETTLE_ENABLED`, the invite
@@ -235,8 +237,9 @@ Operational invariants an agent must respect when touching the code.
   live beside the code that uses them: `device_attestation::chain::contract`,
   `username_indexer::gateway::CONTRACT`, `turn::proof::roots::CONTRACT` and
   `invite_tickets::chain::contracts`. A change that reads or calls something new adds it there in
-  the same change; each contract has a test that every recorded runtime in `chain-fixtures` meets
-  it. Which shape is
+  the same change; each contract has a test that the recorded runtimes in `chain-fixtures` it
+  supports meet it (every one for device-attestation, username-indexer and turn; the invite
+  runtime for invite-tickets, whose test also asserts the `people-polkadot` ones refuse it). Which shape is
   live is still read where it is used, per block, because a runtime can upgrade while a role runs.
   Where a role does not stop on a chain problem, the check follows the same rule: the writer's
   dotNS lane checks at each dial and parks, and turn's root refresher checks at each reconnect and

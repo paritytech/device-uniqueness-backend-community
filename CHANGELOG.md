@@ -70,7 +70,10 @@ polkadot-test. Without it the indexer refuses to boot.
   it already did Asset Hub: account balances, attestation allowances, name
   owners, reservation queues and their capacity. It no longer uses the People
   types generated from the vendored metadata, so these reads keep working
-  through a People upgrade that leaves their items alone.
+  through a People upgrade that leaves their items alone. The boot-time
+  contract still refuses a People runtime that declares one of these items
+  with types the code would fail to encode or decode.
+
 - **`username-indexer` takes the People SS58 prefix from `PEOPLE_SS58_PREFIX`
   instead of the vendored People metadata.** It is required, with no default,
   and must be below 16384. Accounts still render with the People prefix, as

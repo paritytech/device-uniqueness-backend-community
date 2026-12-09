@@ -10,8 +10,11 @@
 //! neither.
 
 use chain_types::contract::{
-    Contract, Item, Requirement, Shape, ASSET_HUB_SIGNING, PEOPLE_SIGNING,
+    constant_reads_as, field_type, is_sequence, is_unsigned, storage_key_takes,
+    storage_value_reads_as, storage_value_type, Contract, Item, Requirement, Shape,
+    ASSET_HUB_SIGNING, PEOPLE_SIGNING,
 };
+use subxt::utils::AccountId32;
 
 use super::attest::AttestShape;
 
@@ -61,6 +64,87 @@ const REGISTERED_NAMES: Requirement = Requirement::AnyOf(&[
     },
 ]);
 
+// The types [`super::people`] reads these People items with. An item the
+// runtime lacks passes here: the item itself reports it.
+
+/// A key or value of the code's type, for the checks below to encode.
+const SAMPLE_ACCOUNT: AccountId32 = AccountId32([0; 32]);
+const SAMPLE_NAME: &[u8] = b"name.00";
+
+/// Joins the failures of several checks into one.
+fn all<const N: usize>(checks: [Result<(), String>; N]) -> Result<(), String> {
+    let failures: Vec<String> = checks.into_iter().filter_map(Result::err).collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
+}
+
+/// `AttestationAllowance` is keyed by account and read as a `u32`.
+const ALLOWANCE_TYPES: Requirement = Requirement::Check {
+    name: "PeopleLite::AttestationAllowance types",
+    check: |metadata| {
+        all([
+            storage_key_takes(
+                metadata,
+                "PeopleLite",
+                "AttestationAllowance",
+                &SAMPLE_ACCOUNT,
+            ),
+            storage_value_reads_as(metadata, "PeopleLite", "AttestationAllowance", &0_u32),
+        ])
+    },
+};
+
+/// `System::Account` is keyed by account, and its value has an unsigned
+/// `data.free`, the balance the code reads out of it.
+const ACCOUNT_TYPES: Requirement = Requirement::Check {
+    name: "System::Account types",
+    check: |metadata| {
+        let free = storage_value_type(metadata, "System", "Account").map_or(Ok(()), |value| {
+            let free = field_type(metadata.types(), value, &["data", "free"])?;
+            if is_unsigned(metadata.types(), free) {
+                Ok(())
+            } else {
+                Err("System::Account's data.free is not an unsigned integer".to_owned())
+            }
+        });
+        all([
+            storage_key_takes(metadata, "System", "Account", &SAMPLE_ACCOUNT),
+            free,
+        ])
+    },
+};
+
+/// The name items are keyed by the name's bytes; an owner reads as an
+/// account, a reservation queue as a sequence (the code reads only its length)
+/// and the queue capacity as a `u32`. A consumer record is keyed by account.
+const NAMES_TYPES: Requirement = Requirement::Check {
+    name: "Resources name types",
+    check: |metadata| {
+        let name = SAMPLE_NAME.to_vec();
+        let queue = storage_value_type(metadata, "Resources", "UsernameReservationQueue").map_or(
+            Ok(()),
+            |value| {
+                if is_sequence(metadata.types(), value) {
+                    Ok(())
+                } else {
+                    Err("Resources::UsernameReservationQueue's value is not a sequence".to_owned())
+                }
+            },
+        );
+        all([
+            storage_key_takes(metadata, "Resources", "UsernameOwnerOf", &name),
+            storage_value_reads_as(metadata, "Resources", "UsernameOwnerOf", &SAMPLE_ACCOUNT),
+            storage_key_takes(metadata, "Resources", "UsernameReservationQueue", &name),
+            queue,
+            constant_reads_as::<u32>(metadata, "Resources", "MaxReservationQueueLength"),
+            storage_key_takes(metadata, "Resources", "Consumers", &SAMPLE_ACCOUNT),
+        ])
+    },
+};
+
 // Either chain.
 
 const SYSTEM_ACCOUNT: Item = Item::storage("System", "Account", 1);
@@ -107,7 +191,9 @@ pub const API_PEOPLE: Contract = Contract {
         Requirement::One(ATTEST),
         ATTEST_SHAPE,
         Requirement::One(ATTESTATION_ALLOWANCE),
+        ALLOWANCE_TYPES,
         REGISTERED_NAMES,
+        NAMES_TYPES,
     ],
 };
 
@@ -115,7 +201,7 @@ pub const API_PEOPLE: Contract = Contract {
 /// the queue's free lane reads.
 pub const API_PEOPLE_QUEUE: Contract = Contract {
     chain: PEOPLE,
-    requirements: &[Requirement::One(SYSTEM_ACCOUNT)],
+    requirements: &[Requirement::One(SYSTEM_ACCOUNT), ACCOUNT_TYPES],
 };
 
 /// What `device-attestation-api` relies on in People: [`API_PEOPLE`], plus
@@ -146,7 +232,9 @@ pub const QUEUE_PEOPLE: Contract = Contract {
     chain: PEOPLE,
     requirements: &[
         Requirement::One(SYSTEM_ACCOUNT),
+        ACCOUNT_TYPES,
         Requirement::One(ATTESTATION_ALLOWANCE),
+        ALLOWANCE_TYPES,
     ],
 };
 
@@ -160,8 +248,11 @@ pub const WRITER_PEOPLE: Contract = Contract {
         Requirement::One(FORCE_BATCH),
         Requirement::One(PROXY),
         Requirement::One(ATTESTATION_ALLOWANCE),
+        ALLOWANCE_TYPES,
         Requirement::One(SYSTEM_ACCOUNT),
+        ACCOUNT_TYPES,
         REGISTERED_NAMES,
+        NAMES_TYPES,
         Requirement::One(EXTRINSIC_FAILED),
         Requirement::One(PROXY_EXECUTED),
         Requirement::One(ITEM_COMPLETED),
@@ -262,5 +353,58 @@ mod tests {
             &ASSET_HUB_CONTRACTS,
         )
         .unwrap_or_else(|error| panic!("vendored: {error}"));
+    }
+
+    /// The type checks refuse a runtime whose items the code would read with
+    /// the wrong types: here, each recorded runtime held to the wrong types.
+    #[test]
+    fn a_type_the_code_does_not_read_is_refused() {
+        let mut checked = 0;
+        for fixture in People::ALL {
+            let metadata = fixture.metadata();
+            let account = storage_value_type(&metadata, "System", "Account")
+                .unwrap_or_else(|| panic!("{fixture:?}: no System::Account"));
+            assert!(
+                field_type(metadata.types(), account, &["data", "nope"]).is_err(),
+                "{fixture:?}"
+            );
+            assert!(!is_sequence(metadata.types(), account), "{fixture:?}");
+            assert!(
+                storage_key_takes(&metadata, "System", "Account", &SAMPLE_NAME.to_vec()).is_err(),
+                "{fixture:?}"
+            );
+            assert!(
+                storage_value_reads_as(
+                    &metadata,
+                    "PeopleLite",
+                    "AttestationAllowance",
+                    &SAMPLE_ACCOUNT
+                )
+                .is_err(),
+                "{fixture:?}"
+            );
+            if storage_value_type(&metadata, "Resources", "UsernameOwnerOf").is_none() {
+                continue;
+            }
+            checked += 1;
+            assert!(
+                storage_value_reads_as(&metadata, "Resources", "UsernameOwnerOf", &0_u32).is_err(),
+                "{fixture:?}"
+            );
+            assert!(
+                storage_key_takes(&metadata, "Resources", "UsernameOwnerOf", &0_u32).is_err(),
+                "{fixture:?}"
+            );
+            assert!(
+                constant_reads_as::<AccountId32>(
+                    &metadata,
+                    "Resources",
+                    "MaxReservationQueueLength"
+                )
+                .is_err(),
+                "{fixture:?}"
+            );
+        }
+        assert!(checked > 0, "no fixture keeps device names");
     }
 }

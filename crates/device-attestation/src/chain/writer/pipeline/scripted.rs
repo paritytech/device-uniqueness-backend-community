@@ -168,7 +168,7 @@ fn number_of(state: &State, hash: H256) -> Option<u64> {
 }
 
 /// `System.Events` for a block: an `ExtrinsicSuccess` per extrinsic, at its
-/// own index, encoded against the vendored metadata.
+/// own index, encoded against the fixture's metadata.
 fn events(metadata: &subxt::Metadata, extrinsics: usize) -> Vec<u8> {
     let event_ty = metadata.outer_enums().event_enum_ty();
     let mut bytes = Compact(u32::try_from(extrinsics).unwrap()).encode();
