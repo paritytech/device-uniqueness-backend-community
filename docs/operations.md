@@ -165,7 +165,7 @@ runtime, and changing it means rebuilding.
 
 | `DUB_NETWORK` | People runtime | Deployments | Vendored metadata | invite-tickets |
 | --- | --- | --- | --- | --- |
-| `testnet` (default) | `next-people-paseo` | paseo-next-v2, previewnet | `metadata.testnet.scale` (3006000, previewnet's version) | yes |
+| `testnet` (default) | `next-people-paseo` | paseo-next-v2, previewnet | `metadata.testnet.scale` (3007000, individuality v0.3.7) | yes |
 | `polkadot` | `people-polkadot` | polkadot-test | `metadata.polkadot.scale` | no — the runtime has no `ProofOfInk` |
 
 - **Build — the one trap worth reading twice.** `docker compose build` reads

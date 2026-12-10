@@ -8,6 +8,23 @@ Pre-1.0, a breaking change bumps the **minor**. Pin an exact `vX.Y.Z`.
 
 ## [Unreleased]
 
+Runtime versions this release targets:
+
+| build      | People runtime      | spec_version |
+| ---------- | ------------------- | ------------ |
+| `testnet`  | `next-people-paseo` | 3007000      |
+| `polkadot` | `people-polkadot`   | 2005003      |
+
+### Changed
+
+- **Vendored `testnet` metadata refreshed to v0.3.7.** `testnet` now builds
+  against `next-people-paseo` / `next-asset-hub-paseo` `3007000`
+  (individuality v0.3.7). People drops the `GameAsInvited` transaction
+  extension along with Game's invites, and its transaction version moves to 8;
+  Asset Hub keeps the gateway limits in `DotnsGateway::Limits` storage, which
+  the writer already reads. `3006000` stays in `KNOWN_RUNTIMES`, so a binary
+  pointed at a node that has not upgraded yet still signs.
+
 ### Added
 
 - **Every role checks the chain runtimes it uses when it connects.** Each lists

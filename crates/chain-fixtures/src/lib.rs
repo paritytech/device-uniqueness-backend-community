@@ -22,10 +22,17 @@
 //!   --runtime-apis Core,Metadata,AccountNonceApi,TaggedTransactionQueue,ReviveApi
 //! ```
 //!
-//! Two shapes no chain runs yet are derived from a recorded blob in code, so
-//! what differs is written down beside them: [`People::ConsumersOnly`] and
-//! [`AssetHub::LimitsInStorage`]. Add a fixture only when a test needs a shape
-//! the others lack.
+//! A runtime no chain runs yet is recorded the same way from a local fork
+//! with the release's wasm swapped in, e.g.
+//! `npx @acala-network/chopsticks --endpoint <rpc> --wasm-override <wasm> --allow-unresolved-imports`
+//! (the imports are host functions the fork's executor may lack; reading the
+//! metadata calls none of them).
+//!
+//! Two shapes are derived from a recorded blob in code, so what differs is
+//! written down beside them: [`People::ConsumersOnly`], which no chain runs
+//! yet, and [`AssetHub::LimitsInStorage`], the gateway limits in an `Optional`
+//! storage entry left unset, where the recorded runtime's entry falls back to
+//! a default. Add a fixture only when a test needs a shape the others lack.
 
 mod derive;
 mod fixtures;

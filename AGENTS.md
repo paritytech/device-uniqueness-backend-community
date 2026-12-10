@@ -56,7 +56,7 @@ Thirteen crates today (plans may add more independently-deployable service crate
   emits `cfg(dub_network = "…")` plus `cfg(invite_tickets)` (`testnet`, not `polkadot`), which
   gates the invite-tickets roles. The `invite-tickets` library builds on every network. Two values,
   because two People runtimes — `testnet` is `next-people-paseo` (paseo-next-v2 and previewnet run it
-  at different versions; the vendored blob is previewnet's 3006000), `polkadot` is `people-polkadot`
+  at different versions; the vendored blob is 3007000, individuality v0.3.7), `polkadot` is `people-polkadot`
   (polkadot-test). Gate
   network-specific code on those cfgs; never read `DUB_NETWORK` at runtime.
   Also holds `contract`: the types a role's chain contract is written in, the
@@ -81,8 +81,9 @@ Thirteen crates today (plans may add more independently-deployable service crate
   `chain_types::metadata_arc()`. The vendored blobs stay covered: each service's contract test also
   checks them, and `chain-types` fails if a vendored blob's runtime has no fixture — so refreshing
   `metadata.<network>.scale` or `ah.<network>.scale` to a new runtime means recording its fixture
-  too. Two shapes no chain runs yet are derived in code from a recorded blob
-  (`People::ConsumersOnly`, `AssetHub::LimitsInStorage`); a derivation adds new registry types
+  too. Two shapes are derived in code from a recorded blob (`People::ConsumersOnly`, which no
+  chain runs yet, and `AssetHub::LimitsInStorage`, the gateway limits in an unset `Optional`
+  entry); a derivation adds new registry types
   rather than editing shared ones. The crate docs hold the command that records a blob; add one
   only when a test needs a shape the others lack.
 

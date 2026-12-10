@@ -6,8 +6,8 @@
 //! The network is chosen at **build time** by `DUB_NETWORK` (see `build.rs`):
 //! `testnet` (the default) or `polkadot` (polkadot-test). `testnet` is the
 //! `next-people-paseo` runtime, which paseo-next-v2 and previewnet both run at
-//! different versions; its vendored blob is spec 3006000 (individuality
-//! v0.3.6), previewnet's. Each network has its own vendored blob,
+//! different versions; its vendored blob is spec 3007000 (individuality
+//! v0.3.7). Each network has its own vendored blob,
 //! `metadata/metadata.<network>.scale`. Refresh one with:
 //! `subxt metadata --url <people-rpc> --pallets <pallets> -f bytes -o crates/chain-types/metadata/metadata.<network>.scale`
 //! where `<pallets>` is `System,Balances,Utility,Proxy,People,PeopleLite,Resources,Members`,
@@ -504,6 +504,33 @@ mod tests {
         "StorageWeightReclaim",
     ];
 
+    /// What `next-people-paseo` 3007000 declares, in order. `GameAsInvited`
+    /// is gone with Game's invites; the tuple keeps it for the runtimes below.
+    const PEOPLE_V3007_EXTENSIONS: &[&str] = &[
+        "UnitTransactionExtension",
+        "VerifyMultiSignature",
+        "AsPerson",
+        "AsProofOfInkParticipant",
+        "ScoreAsParticipant",
+        "PeopleLiteAuth",
+        "AsMember",
+        "AsCoinage",
+        "AsResources",
+        "HonourAuth",
+        "AuthorizeCall",
+        "RestrictOrigins",
+        "CheckNonZeroSender",
+        "CheckSpecVersion",
+        "CheckTxVersion",
+        "CheckGenesis",
+        "CheckMortality",
+        "CheckNonce",
+        "CheckWeight",
+        "ChargeAssetTxPayment",
+        "CheckMetadataHash",
+        "StorageWeightReclaim",
+    ];
+
     /// What `next-people-paseo` 3000000 declares, in order.
     const PEOPLE_V3_EXTENSIONS: &[&str] = &[
         "UnitTransactionExtension",
@@ -656,6 +683,20 @@ mod tests {
             spec_version: 2_005_000,
             tuple: ASSET_HUB_TUPLE_EXTENSIONS,
             extensions: ASSET_HUB_POLKADOT_2005000_EXTENSIONS,
+        },
+        KnownRuntime {
+            env: "individuality v0.3.7",
+            spec_name: "next-people-paseo",
+            spec_version: 3_007_000,
+            tuple: TUPLE_EXTENSIONS,
+            extensions: PEOPLE_V3007_EXTENSIONS,
+        },
+        KnownRuntime {
+            env: "individuality v0.3.7 asset hub",
+            spec_name: "next-asset-hub-paseo",
+            spec_version: 3_007_000,
+            tuple: ASSET_HUB_TUPLE_EXTENSIONS,
+            extensions: ASSET_HUB_V3004_EXTENSIONS,
         },
         KnownRuntime {
             env: "previewnet",
@@ -974,7 +1015,7 @@ mod tests {
     #[cfg(dub_network = "polkadot")]
     const VENDORED_VERSION: (u32, u32) = (2_005_003, 0);
     #[cfg(not(dub_network = "polkadot"))]
-    const VENDORED_VERSION: (u32, u32) = (3_006_000, 7);
+    const VENDORED_VERSION: (u32, u32) = (3_007_000, 8);
 
     fn people_metadata() -> subxt::ArcMetadata {
         subxt::Metadata::decode_from(METADATA_BYTES)

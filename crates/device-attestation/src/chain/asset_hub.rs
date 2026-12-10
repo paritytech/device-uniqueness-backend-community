@@ -693,7 +693,10 @@ mod tests {
     #[test]
     fn the_limits_source_follows_each_runtime() {
         for fixture in AssetHub::ALL {
-            let expected = if fixture == AssetHub::LimitsInStorage {
+            let expected = if matches!(
+                fixture,
+                AssetHub::NextAssetHubPaseo3007000 | AssetHub::LimitsInStorage
+            ) {
                 LimitsSource::Storage
             } else {
                 LimitsSource::Constants
