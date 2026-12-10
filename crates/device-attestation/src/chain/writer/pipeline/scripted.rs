@@ -30,12 +30,11 @@ use subxt_rpcs::client::{MockRpcClient, RpcClient};
 use super::*;
 use crate::chain::lease;
 use crate::chain::outbox::{Guard, NewReservation};
+use crate::chain::writer::fixtures::EXCLUSIVE_LOCK;
 
 /// The runtime the scripted chain runs.
 const FIXTURE: chain_fixtures::AssetHub = chain_fixtures::AssetHub::NextAssetHubPaseo3006000;
 const LEASE: &str = "pipeline-scripted-test-writer";
-/// The same advisory lock `tests/dotns_live.rs` takes: both clear dotNS rows.
-const EXCLUSIVE_LOCK: i64 = 0x0d07_1553;
 
 /// What becomes of one submitted transaction.
 #[derive(Clone, Copy)]

@@ -677,7 +677,7 @@ mod duplicate_guard_live {
 
     use super::*;
     use crate::chain::outbox::NewReservation;
-    use crate::chain::writer::fixtures::{reservation, PEOPLE_ATTESTER};
+    use crate::chain::writer::fixtures::{reservation, EXCLUSIVE_LOCK, PEOPLE_ATTESTER};
     use crate::signature::AccountSignatureForm;
     use crate::widevine::store::{self as widevine, PendingDevice};
 
@@ -736,8 +736,10 @@ mod duplicate_guard_live {
     }
 
     /// A database, a held lease and two stored rows for one candidate, named
-    /// apart by `tag`. [`Setup::clean`] removes them.
+    /// apart by `tag`. [`Setup::clean`] removes them. The rows carry a dotNS
+    /// half, so the setup holds [`EXCLUSIVE_LOCK`] until it is dropped.
     struct Setup {
+        _lock: sqlx::PgConnection,
         pool: PgPool,
         guard: Guard,
         base: String,
@@ -749,6 +751,14 @@ mod duplicate_guard_live {
         async fn new(tag: &str) -> Self {
             let database_url = std::env::var("DEVICE_ATTESTATION_TEST_DATABASE_URL")
                 .expect("DEVICE_ATTESTATION_TEST_DATABASE_URL is required");
+            let mut lock = <sqlx::PgConnection as sqlx::Connection>::connect(&database_url)
+                .await
+                .expect("connect for the advisory lock");
+            sqlx::query("SELECT pg_advisory_lock($1)")
+                .bind(EXCLUSIVE_LOCK)
+                .execute(&mut lock)
+                .await
+                .expect("take the exclusive test lock");
             let pool = crate::db::connect(&database_url)
                 .await
                 .expect("connect and migrate");
@@ -772,6 +782,7 @@ mod duplicate_guard_live {
                 .await
                 .expect("second row");
             Self {
+                _lock: lock,
                 pool,
                 guard,
                 base,
