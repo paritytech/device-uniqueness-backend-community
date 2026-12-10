@@ -18,6 +18,9 @@ pub struct Config {
     /// Network literal selecting the `(dim, network)` pools this deployment
     /// serves and stamped into responses.
     pub network: Network,
+    /// People Chain RPC (required; no default). Read once at boot, to refuse a
+    /// runtime the tickets cannot be redeemed on ([`crate::chain::API`]).
+    pub people_rpc_url: String,
     /// Verify-only JWT key material (required; no default — fail closed).
     pub jwt_verifier: jwt_verify::Verifier,
     /// Max requests per authenticated subject per window.
@@ -35,6 +38,7 @@ impl std::fmt::Debug for Config {
             .field("bind_addr", &self.bind_addr)
             .field("database_url", &"<redacted>")
             .field("network", &self.network)
+            .field("people_rpc_url", &self.people_rpc_url)
             .field("jwt_verifier", &"<jwt_verifier>")
             .field("rate_limit", &self.rate_limit)
             .field("rate_window", &self.rate_window)
@@ -46,7 +50,7 @@ impl Config {
     /// Read and validate configuration from the environment.
     ///
     /// Fails (rather than defaulting) for `INVITE_TICKETS_DATABASE_URL`,
-    /// `PEOPLE_NETWORK`, and the JWT key material (`JWT_JWKS_JSON` or
+    /// `PEOPLE_NETWORK`, `PEOPLE_RPC_URL`, and the JWT key material (`JWT_JWKS_JSON` or
     /// `JWT_ED25519_PUBLIC_KEY`).
     pub fn from_env() -> Result<Self, ConfigError> {
         let database_url = required_var("INVITE_TICKETS_DATABASE_URL")?;
@@ -69,6 +73,7 @@ impl Config {
             bind_addr: parse_var("BIND_ADDR", "0.0.0.0:8080")?,
             database_url,
             network,
+            people_rpc_url: required_var("PEOPLE_RPC_URL")?,
             jwt_verifier: jwt_verifier_from_env()?,
             rate_limit,
             rate_window: Duration::from_secs(rate_window_secs),

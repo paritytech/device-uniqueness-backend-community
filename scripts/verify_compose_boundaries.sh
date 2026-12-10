@@ -119,6 +119,9 @@ require_key device-attestation-chain-writer ASSET_HUB_RPC_URL
 require_key device-attestation-api ASSET_HUB_RPC_URL
 require_key username-indexer ASSET_HUB_RPC_URL
 forbid_key username-indexer PEOPLE_RPC_URL
+# invite-tickets-api reads the People runtime once, at boot, and refuses one
+# without ProofOfInk: its tickets could not be redeemed there.
+require_key invite-tickets-api PEOPLE_RPC_URL
 # Accounts render with People's SS58 prefix, which the indexer cannot read from
 # Asset Hub, so it is configuration — and only the indexer's (forbidden below
 # on every other service).

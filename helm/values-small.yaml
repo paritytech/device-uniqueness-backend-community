@@ -70,8 +70,8 @@ workloads:
 
   # The workers are unchanged — they belong to BOTH topologies. On polkadot-test,
   # whose People runtime has no ProofOfInk, also disable invite-tickets-pool, and drop all-in-one's
-  # INVITE_TICKETS_DATABASE_URL from `secrets` below: without it, all-in-one
-  # does not mount invite-tickets.
+  # INVITE_TICKETS_DATABASE_URL from `secrets` below: set, all-in-one mounts
+  # invite-tickets and refuses to start on a runtime without ProofOfInk.
 
 # The merged process file-serves the committed API reference itself (the same
 # artifact, from GATEWAY_DOCS_ROOT), so the static docs workload is not needed.

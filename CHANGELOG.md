@@ -77,15 +77,18 @@ polkadot-test. Without it the indexer refuses to boot.
     scripts.
   - Every build has all eight roles, and `dub --help` no longer names a
     network. On polkadot-test, whose People runtime has no `ProofOfInk`, keep
-    `COMPOSE_PROFILES` empty as before: `invite-tickets-pool` now refuses to
-    start there through its chain contract, where before the role did not
+    `COMPOSE_PROFILES` empty as before: both invite-tickets roles now refuse to
+    start there through their chain contracts, where before the roles did not
     exist.
+  - `invite-tickets-api` requires `PEOPLE_RPC_URL`. It reads the People
+    runtime once at boot and refuses one without `ProofOfInk`, whose tickets
+    could not be redeemed; it still never reads the chain while serving.
+    `all-in-one` runs the same check when it mounts invite-tickets.
   - `GET /api/v1/version` reports as `network` the `spec_name` of the People
     runtime the process is connected to (`next-people-paseo`,
-    `people-polkadot`), read on each request, instead of `testnet` or
-    `polkadot`. It is `null` on roles with no People connection
-    (`username-indexer`, `invite-tickets-api`, `turn-api`, `notify-relay`) and
-    while the chain cannot be read.
+    `people-polkadot`), read once at boot, instead of `testnet` or `polkadot`.
+    It is `null` on roles with no People connection (`username-indexer`,
+    `turn-api`, `notify-relay`) and when the chain could not be read at boot.
   - Release images: one image per release, tagged `<tag>`. For this release
     the same image is also tagged `<tag>-testnet` and `<tag>-polkadot`, so a
     deployment pinned to the old names keeps pulling; those names will be
@@ -98,6 +101,7 @@ polkadot-test. Without it the indexer refuses to boot.
     `dub-compose-<version>-polkadot-test.tar.gz`, and both pin `<tag>`.
   - Helm: `global.network` is gone, and the chart no longer refuses the
     invite-tickets workloads on polkadot-test; disable them there yourself.
+    Left enabled, both refuse to start there.
   - The boot warning `live runtime and the vendored metadata disagree` is
     gone, with the metadata it compared against. Every connection still logs
     the runtime's `spec_name`, `spec_version` and `transaction_version`.

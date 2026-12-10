@@ -1998,7 +1998,7 @@
               "string",
               "null"
             ],
-            "description": "`spec_name` of the People runtime this process is connected to, read\nfrom the chain on each request: `next-people-paseo` or\n`people-polkadot` today. `null` for a role with no People connection,\nor while the chain cannot be read."
+            "description": "`spec_name` of the People runtime this process is connected to, read\nonce when it boots: `next-people-paseo` or `people-polkadot` today.\n`null` for a role with no People connection, or when the chain could not\nbe read at boot."
           }
         }
       }

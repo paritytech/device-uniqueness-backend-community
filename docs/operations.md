@@ -178,8 +178,8 @@ nothing to choose at build time.
   built with and rebuilds it (see [After a chain wipe](#after-a-chain-wipe)).
 - **Run**: keep `COMPOSE_PROFILES=invite-tickets` where the People runtime has
   `ProofOfInk` to start the three invite-tickets services. Leave it empty on
-  polkadot-test: `invite-tickets-pool` checks its chain at connect and refuses
-  to start against a runtime without `ProofOfInk`.
+  polkadot-test: `invite-tickets-pool` and `invite-tickets-api` check their
+  chain at connect and refuse to start against a runtime without `ProofOfInk`.
 - **A runtime the build does not fit.** Each role checks at connect that the
   runtime has every item it uses, and refuses to start naming each one that is
   missing or changed shape. That, not a build flag, is what stops a role on the
@@ -447,11 +447,12 @@ databases and chain accounts are unchanged; both shapes run the same code.
 In the small topology **invite-tickets is opt-in**: `all-in-one` mounts it only
 when `INVITE_TICKETS_DATABASE_URL` is set, and then reads the rest of its config
 (`PEOPLE_NETWORK`, `INVITE_TICKETS_RATE_LIMIT[_WINDOW_SECS]`) as
-`invite-tickets-api` does. The `starting all-in-one` log line says which with
+`invite-tickets-api` does, and refuses to start against a People runtime
+without `ProofOfInk`. The `starting all-in-one` log line says which with
 `invite_tickets=true|false`. Unset, the process skips that database and its
 migrations, leaves `invite-tickets-api` out of `/readyz`, and answers the claim
-path with the JSON 404. Leave it unset on polkadot-test, where no
-`invite-tickets-pool` can run, so nothing would ever fill the pool.
+path with the JSON 404. Leave it unset on polkadot-test, which has no
+`ProofOfInk`: the process would refuse to start.
 
 ## Kubernetes (Helm)
 
@@ -470,7 +471,7 @@ It renders the compose contract as Kubernetes objects:
 
 - **One image, one tag**, every workload a `Deployment` whose only distinguishing
   arg is `--role <name>`, on every network. On polkadot-test disable both
-  invite-tickets workloads: `invite-tickets-pool` refuses to start there.
+  invite-tickets workloads: both refuse to start there.
 - **One `Secret` per workload**, holding only the keys that workload declares in
   `secretKeys` / `optionalSecretKeys` — the compose allowlists, per key, never
   `envFrom`. Values are references your tooling resolves at apply time (e.g.
@@ -1177,6 +1178,7 @@ you expect.
 | Every extrinsic failing with `Transaction has a bad signature`, nonce back at 0, on every pass | The chain was reset: the process still holds the old genesis hash, captured when its client connected. The writer defers these rows rather than failing them, so nothing is lost, but nothing lands either. **Restart the service** — reconnecting alone does not re-read it. Then re-check the [chain prerequisites](#chain-prerequisites). |
 | Writer exits at boot | Bad `CHAIN_WRITER_SIGNER_SURI`, or Postgres unreachable. |
 | `device-attestation-api` never healthy | It blocks on the People Chain RPC at startup. Check connectivity to `PEOPLE_RPC_URL`. |
+| `invite-tickets-api` exits at boot naming `ProofOfInk` | Its `PEOPLE_RPC_URL` names a runtime without `ProofOfInk` (polkadot-test), where its tickets cannot be redeemed. Disable the invite-tickets workloads there. It also blocks on that RPC at startup, as `device-attestation-api` does. |
 | `username-indexer` never healthy | Check its Postgres, its RPC, and its bootstrap logs. |
 | Search fails while device-attestation routes work | Check the indexer's logs and its edge route; for a direct `readyz`, layer the debug overlay and curl `127.0.0.1:8081`. |
 | A just-registered username is not in search results | With `SPECULATIVE_INDEXING_ENABLED` on (the default) the expected gap is about one block after the registration is *authored*, not after it is finalized. Check `dub_indexer_checkpoint_lag_blocks` first: a climbing lag means the projection is genuinely behind (a restart backlog is replayed block by block). A **flat, near-zero lag** means the indexer is caught up and the row is being withheld downstream — search hides accounts whose `identifier_key` predates chat-spec RFC-0004, so a client that sets that key in a later transaction than the one registering the username is invisible until it lands. |

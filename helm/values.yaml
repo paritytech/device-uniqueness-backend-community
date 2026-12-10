@@ -337,7 +337,7 @@ workloads:
     replicas: 2
     # Startup grace, from the compose healthcheck's start_period.
     startupSeconds: 70
-    globalEnv: [BIND_ADDR, PEOPLE_NETWORK, JWT_ED25519_PUBLIC_KEY, JWT_JWKS_JSON, METRICS_ENABLED, METRICS_ADDR, RUST_LOG, LOG_FORMAT]
+    globalEnv: [BIND_ADDR, PEOPLE_RPC_URL, PEOPLE_NETWORK, JWT_ED25519_PUBLIC_KEY, JWT_JWKS_JSON, METRICS_ENABLED, METRICS_ADDR, RUST_LOG, LOG_FORMAT]
     secretKeys: [INVITE_TICKETS_DATABASE_URL]
     env:
       INVITE_TICKETS_RATE_LIMIT: "30"

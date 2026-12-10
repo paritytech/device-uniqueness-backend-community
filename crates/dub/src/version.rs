@@ -5,6 +5,8 @@
 //! compile-time input: read in a library, every new commit would recompile that
 //! library and every service built on it.
 
+use std::time::Duration;
+
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -13,9 +15,29 @@ use serde::Serialize;
 use subxt::OnlineClient;
 use utoipa::{OpenApi, ToSchema};
 
-/// The People Chain a role is connected to, if it is connected to one: where
-/// `network` in the version response comes from.
-pub type People = Option<OnlineClient<PeopleConfig>>;
+/// The `spec_name` of the People runtime a role is connected to, read once at
+/// boot by [`network`]; `None` for a role with no People connection. A runtime
+/// upgrade keeps its `spec_name`, so there is nothing to refresh.
+pub type Network = Option<String>;
+
+/// How long [`network`] waits for the chain before reporting `None`.
+const READ_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The `spec_name` of the People runtime `client` is connected to, for
+/// [`router`]. Read once, at boot: the endpoint is public, so a read per request
+/// would turn every hit into a People RPC round trip. `None` when the chain
+/// cannot be read within [`READ_TIMEOUT`]; the role boots regardless, since the
+/// value only labels the response.
+pub async fn network(client: &OnlineClient<PeopleConfig>) -> Network {
+    let network = tokio::time::timeout(READ_TIMEOUT, chain_client::spec_name(client))
+        .await
+        .ok()
+        .flatten();
+    if network.is_none() {
+        tracing::warn!("could not read the People spec_name; /api/v1/version reports no network");
+    }
+    network
+}
 
 /// Build of the serving process, and the People runtime it serves.
 #[derive(Serialize, ToSchema)]
@@ -27,9 +49,9 @@ pub struct BuildInfo {
     #[schema(required = true)]
     commit: Option<&'static str>,
     /// `spec_name` of the People runtime this process is connected to, read
-    /// from the chain on each request: `next-people-paseo` or
-    /// `people-polkadot` today. `null` for a role with no People connection,
-    /// or while the chain cannot be read.
+    /// once when it boots: `next-people-paseo` or `people-polkadot` today.
+    /// `null` for a role with no People connection, or when the chain could not
+    /// be read at boot.
     #[schema(required = true)]
     network: Option<String>,
 }
@@ -41,15 +63,15 @@ pub struct ApiDoc;
 
 /// `GET /api/v1/version` without middleware, for a router that applies the
 /// standard stack itself.
-pub fn router(people: People) -> Router {
+pub fn router(network: Network) -> Router {
     Router::new()
         .route("/api/v1/version", get(version))
-        .with_state(people)
+        .with_state(network)
 }
 
 /// `app` plus `GET /api/v1/version` under the standard middleware stack.
-pub fn merge(app: Router, people: People) -> Router {
-    app.merge(http_common::layers::standard_layers(router(people)))
+pub fn merge(app: Router, network: Network) -> Router {
+    app.merge(http_common::layers::standard_layers(router(network)))
 }
 
 /// The build this process runs.
@@ -66,11 +88,7 @@ pub fn merge(app: Router, people: People) -> Router {
          }))
     )
 )]
-async fn version(State(people): State<People>) -> Json<BuildInfo> {
-    let network = match &people {
-        Some(client) => chain_client::spec_name(client).await,
-        None => None,
-    };
+async fn version(State(network): State<Network>) -> Json<BuildInfo> {
     Json(BuildInfo {
         version: env!("CARGO_PKG_VERSION"),
         commit: option_env!("DUB_GIT_COMMIT").filter(|commit| !commit.is_empty()),
@@ -85,10 +103,10 @@ mod tests {
     use chain_types::PeopleConfig;
     use serde_json::{json, Value};
 
-    async fn get_version(people: super::People) -> Value {
+    async fn get_version(network: super::Network) -> Value {
         let app = super::merge(
             Router::new().fallback(http_common::error::not_found),
-            people,
+            network,
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -116,13 +134,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_connected_role_reports_the_live_spec_name() {
+    async fn a_connected_role_reports_the_spec_name_read_at_boot() {
         for fixture in People::ALL {
             let (client, _) =
                 chain_fixtures::mock::client::<PeopleConfig>(fixture.bytes(), |builder| builder)
                     .await;
+            let network = super::network(&client).await;
             assert_eq!(
-                get_version(Some(client)).await,
+                get_version(network).await,
                 expected(Some(fixture.spec_name())),
                 "{fixture:?}"
             );
@@ -130,9 +149,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unreadable_chain_reports_no_network() {
+    async fn a_chain_unreadable_at_boot_reports_no_network() {
         let fixture = People::NextPeoplePaseo3006000;
         let (client, _) = chain_fixtures::mock::unreachable::<PeopleConfig>(fixture.bytes()).await;
-        assert_eq!(get_version(Some(client)).await, expected(None));
+        assert_eq!(super::network(&client).await, None);
     }
 }

@@ -79,6 +79,14 @@ pub async fn run() -> anyhow::Result<()> {
     )
     .await?;
     tracing::info!("connected to People Chain");
+    if invite_config.is_some() {
+        // As `invite-tickets-api` does on its own: a runtime without
+        // ProofOfInk cannot redeem the tickets it would serve.
+        invite_tickets::chain::check_api(attestation_chain.online())
+            .await
+            .with_context(|| format!("People at {}", attestation_config.people_rpc_url))?;
+    }
+    let network = crate::version::network(attestation_chain.online()).await;
     let attestation_asset_hub = AssetHub::connect(
         &attestation_config.asset_hub_rpc_url,
         &[contract::API_ASSET_HUB],
@@ -96,7 +104,6 @@ pub async fn run() -> anyhow::Result<()> {
         attestation_config.jwt_secret.expose_secret(),
         attestation_config.jwt_issuer.clone(),
     );
-    let people = attestation_chain.online().clone();
     let attestation_state = device_attestation::AppState::new(
         attestation_pool.clone(),
         attestation_chain.clone(),
@@ -139,7 +146,7 @@ pub async fn run() -> anyhow::Result<()> {
     let app = http_common::layers::standard_layers(
         Router::new()
             .merge(health_router().with_state(health))
-            .merge(crate::version::router(Some(people)))
+            .merge(crate::version::router(network))
             // The edge file-serves this from the same committed artifact; with
             // no edge in front, the process serves it itself.
             .nest_service("/docs", ServeDir::new(docs_root()))

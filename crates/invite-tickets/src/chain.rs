@@ -126,6 +126,23 @@ pub fn contracts(dims: &[Dim]) -> Vec<Contract> {
         .collect()
 }
 
+/// What `invite-tickets-api` relies on in the People runtime. It reads nothing
+/// from the chain while it serves, but every ticket it hands out is a
+/// ProofOfInk invite, which a runtime without ProofOfInk cannot redeem: on such
+/// a chain the role refuses to boot rather than serve claims nobody can use.
+pub const API: Contract = PROOF_OF_INK;
+
+/// Refuse a People runtime, as `client` sees it now, that lacks [`API`], naming
+/// every item that failed.
+pub async fn check_api(client: &OnlineClient<PeopleConfig>) -> anyhow::Result<()> {
+    let at = client
+        .at_current_block()
+        .await
+        .context("reading the People runtime")?;
+    chain_types::contract::check_all(at.metadata_ref(), &[API])?;
+    Ok(())
+}
+
 /// Connected People Chain client (cheap to clone; shares one connection).
 #[derive(Clone)]
 pub struct PeopleChain {
@@ -305,6 +322,26 @@ mod tests {
             chain_types::contract::check_all(&fixture.metadata(), &contracts(&[Dim::ProofOfInk]))
                 .unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
         }
+    }
+
+    #[tokio::test]
+    async fn the_api_boots_only_where_tickets_can_be_redeemed() {
+        let mut refused = 0;
+        for fixture in chain_fixtures::People::ALL {
+            let (client, _) =
+                chain_fixtures::mock::client::<PeopleConfig>(fixture.bytes(), |builder| builder)
+                    .await;
+            let has_invites = fixture.metadata().pallet_by_name("ProofOfInk").is_some();
+            match check_api(&client).await {
+                Ok(()) => assert!(has_invites, "{fixture:?} boots without ProofOfInk"),
+                Err(error) => {
+                    assert!(!has_invites, "{fixture:?}: {error:#}");
+                    assert!(format!("{error:#}").contains("ProofOfInk"), "{error:#}");
+                    refused += 1;
+                }
+            }
+        }
+        assert!(refused > 0, "no recorded runtime lacks ProofOfInk");
     }
 
     /// The recorded runtimes that have `ProofOfInk`.

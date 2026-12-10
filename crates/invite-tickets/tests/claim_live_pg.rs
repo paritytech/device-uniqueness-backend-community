@@ -66,6 +66,7 @@ fn app_with_limit(pool: sqlx::PgPool, rate_limit: u32) -> axum::Router {
         bind_addr: "127.0.0.1:0".parse().expect("valid addr"),
         database_url: "unused".to_string(),
         network: Network::Paseo,
+        people_rpc_url: "unused".to_string(),
         jwt_verifier: jwt_verify::Verifier::from_public_key(None, key.verifying_key().as_bytes()),
         rate_limit,
         rate_window: Duration::from_secs(60),

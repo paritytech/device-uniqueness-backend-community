@@ -183,7 +183,7 @@ jobs:
         run: |
           # One bundle per reference deployment, all pinning the same image.
           # They differ in four places: COMPOSE_PROFILES — polkadot-test's
-          # People runtime has no ProofOfInk, so invite-tickets-pool would
+          # People runtime has no ProofOfInk, so both invite-tickets roles would
           # refuse to start there — the chain endpoints, the People SS58
           # prefix the indexer renders accounts with, and where the edge sends
           # the claim path. The paseo-next-v2 bundle keeps the repository's

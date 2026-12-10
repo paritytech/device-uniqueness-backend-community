@@ -375,6 +375,8 @@ services:
       BIND_ADDR: 0.0.0.0:8080
       INVITE_TICKETS_DATABASE_URL: postgres://invite_tickets:invite_tickets@invite-tickets-postgres:5432/invite_tickets
       PEOPLE_NETWORK: ${PEOPLE_NETWORK:-paseo}
+      # Read once at boot: a People runtime without ProofOfInk is refused.
+      PEOPLE_RPC_URL: ${PEOPLE_RPC_URL:-}
       # Verifies device-attestation JWTs: the public half of
       # device-attestation-api's JWT_ED25519_SECRET above. No default; in prod
       # prefer JWT_JWKS_JSON from device-attestation's /.well-known/jwks.json.
