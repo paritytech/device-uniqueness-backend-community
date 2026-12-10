@@ -8,22 +8,14 @@ Pre-1.0, a breaking change bumps the **minor**. Pin an exact `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-10
+
 Runtime versions this release targets:
 
 | build      | People runtime      | spec_version |
 | ---------- | ------------------- | ------------ |
 | `testnet`  | `next-people-paseo` | 3007000      |
 | `polkadot` | `people-polkadot`   | 2005003      |
-
-### Changed
-
-- **Vendored `testnet` metadata refreshed to v0.3.7.** `testnet` now builds
-  against `next-people-paseo` / `next-asset-hub-paseo` `3007000`
-  (individuality v0.3.7). People drops the `GameAsInvited` transaction
-  extension along with Game's invites, and its transaction version moves to 8;
-  Asset Hub keeps the gateway limits in `DotnsGateway::Limits` storage, which
-  the writer already reads. `3006000` stays in `KNOWN_RUNTIMES`, so a binary
-  pointed at a node that has not upgraded yet still signs.
 
 **Upgrading.** Set `PEOPLE_SS58_PREFIX` for `username-indexer` (and
 `all-in-one`) before upgrading: `42` on paseo-next-v2 and previewnet, `0` on
@@ -44,6 +36,13 @@ polkadot-test. Without it the indexer refuses to boot.
 
 ### Changed
 
+- **Vendored `testnet` metadata refreshed to v0.3.7.** `testnet` now builds
+  against `next-people-paseo` / `next-asset-hub-paseo` `3007000`
+  (individuality v0.3.7). People drops the `GameAsInvited` transaction
+  extension along with Game's invites, and its transaction version moves to 8;
+  Asset Hub keeps the gateway limits in `DotnsGateway::Limits` storage, which
+  the writer already reads. `3006000` stays in `KNOWN_RUNTIMES`, so a binary
+  pointed at a node that has not upgraded yet still signs.
 - **turn: proof requests queue through a burst instead of failing at once.**
   A `POST /api/v1/turn/issue-with-proof` that finds every verification slot
   busy now queues for up to `TURN_PROOF_MAX_WAIT_MS` (default 3000) behind at
@@ -1117,7 +1116,8 @@ same build:
   the literal placeholder `<base64-secret>`, and `turn-api` refuses to boot on
   invalid base64 — so the documented quickstart crash-looped one service.
 
-[Unreleased]: https://github.com/paritytech/device-uniqueness-backend-community/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/paritytech/device-uniqueness-backend-community/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.11.0
 [0.10.0]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.10.0
 [0.9.0]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.9.0
 [0.8.2]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.8.2
