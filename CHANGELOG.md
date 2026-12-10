@@ -86,6 +86,57 @@ polkadot-test. Without it the indexer refuses to boot.
   - Game rows already in the `invite_tickets` table stay there and are never
     claimed. No migration.
 
+### Fixed
+
+- **An account gets one device name.** A second claim for the same
+  candidate account could land a second name on Asset Hub: the writer read
+  `PeopleLite::AlreadyRegistered` ("the candidate is already registered") as
+  "this row landed", marked the duplicate `ASSIGNED`, and the dotNS lane then
+  reserved its label too. The usual trigger was a client re-sending a claim
+  after a lost response: the re-send asked for the first claim's digits, got a
+  `409`, and the app claimed the next free digit.
+  - `POST /api/v1/usernames` for a candidate that already holds a claim (any
+    status but `FAILED_TERMINAL`, from any subject) answers `202` with that
+    claim's username, and its queue standing while it is `QUEUED`. Nothing new
+    is stored. It is checked once the signatures verify and before the digit
+    and reservation checks, and again under a per-candidate lock at insert, so
+    concurrent copies of one claim store one row. A claim refused by any later
+    check (its digits, its reserved name, a device gate) is answered the same
+    way if the account holds a claim by then: the first copy of a re-sent
+    claim, still being stored when the re-send was checked, is what took them.
+  - With no claim in the outbox, a device name in Asset Hub's
+    `DotnsGateway::AccountNames` for the candidate is answered the same way.
+    `device-attestation-api` reads that storage entry on Asset Hub, keyed by
+    account, for the `lite.label` bytes.
+  - The account is matched by its 32 bytes, whatever SS58 prefix the client
+    spelled it with: the same account under two prefixes is one account.
+  - An `ASSIGNED` claim whose dotNS half ended `FAILED_TERMINAL`, `EXPIRED` or
+    `ABANDONED` still answers for the account (People registered it for good).
+    A request for the same name that carries a newer `dotns` signature
+    re-opens that dotNS half instead of being stored, so the account can still
+    get its name on Asset Hub.
+  - The writer assigns a row on `AlreadyRegistered` only when the chain shows
+    the row's own name owned by the candidate; otherwise it fails the row, and
+    its dotNS half is `ABANDONED`. When the owner read itself fails, the row is
+    re-queued without spending an attempt. On a runtime without usernames,
+    where the chain cannot tell one row's registration from another's, it
+    never assigns a People row while another row for the same candidate is
+    `ASSIGNED`. On one that keeps usernames the chain's read of the row's own
+    name decides; when that assigns a row while another is `ASSIGNED`, only one
+    of their dotNS halves stays open.
+  - Accounts that already hold two names on Asset Hub keep them; nothing is
+    reverted. Migration `0016` closes, once, the open dotNS half of every
+    duplicate the old writer left `ASSIGNED`, so it is never submitted: a row
+    whose account already has an `ASSIGNED` row that is reserved, in flight, or
+    open and stored first gets `dotns_status = 'ABANDONED'`. An older row whose
+    dotNS half is dead never closes another's. The dotNS lane applies the same
+    rule before every claim, so a duplicate a writer of the previous release
+    assigns after the migration ran (during a rolling deploy) is closed too,
+    with a `closed dotNS halves of duplicate claims` warning. Migration `0015` adds the
+    generated `candidate_key` column (and the `ss58_account_key` function it is
+    derived with) and an index on it for the per-candidate reads; it rewrites
+    `username_reservations` once.
+
 ## [0.10.0] - 2026-12-02
 
 Runtime versions this release targets:

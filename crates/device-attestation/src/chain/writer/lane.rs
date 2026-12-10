@@ -64,6 +64,9 @@ pub(super) enum Defer {
     /// The row's transaction ended without a verdict and the chain shows it
     /// never landed. Spends no attempt.
     Unlanded,
+    /// The chain rejected the row with a verdict that only an owner read can
+    /// tell apart from success, and the read failed. Spends no attempt.
+    Unread,
 }
 
 pub(super) trait Lane: Sized {
@@ -117,12 +120,15 @@ pub(super) trait Lane: Sized {
 
     /// Write `outcome` on `r`. With `fence`, only while the row is still
     /// `SUBMITTING` with that transaction; a row that moved on is skipped.
+    /// `ctx` is the lane context the outcome was reached under, when one was
+    /// read.
     async fn record(
         pool: &PgPool,
         guard: &Guard,
         r: &Reservation,
         outcome: Outcome<'_>,
         fence: Option<&str>,
+        ctx: Option<Self::Ctx>,
     ) -> Result<(), WriterError>;
 
     /// One pass. By default the sequential pass: one claimed set, submitted
@@ -229,6 +235,18 @@ pub(super) fn observe_defer(
                 until = %until,
                 reason,
                 "re-queued without spending an attempt; its transaction never landed"
+            );
+        }
+        Defer::Unread => {
+            record_submit_outcome(lane, "deferred");
+            tracing::warn!(
+                lane,
+                id = r.id,
+                username = %r.full_username,
+                until = %until,
+                reason,
+                "re-queued without spending an attempt; whether it landed needs an owner \
+                 read that failed"
             );
         }
         Defer::NotYet => tracing::warn!(

@@ -11,6 +11,11 @@ use crate::{
     signature::AccountSignatureForm,
 };
 
+/// The Postgres advisory lock every test that writes rows with a dotNS half
+/// holds for its whole run, as `tests/dotns_live.rs` does: the scripted
+/// pipeline tests clear every such row before they start.
+pub(super) const EXCLUSIVE_LOCK: i64 = 0x0d07_1553;
+
 pub(super) const WINDOW: u64 = 259_200;
 
 pub(super) const SKEW: u64 = 30;

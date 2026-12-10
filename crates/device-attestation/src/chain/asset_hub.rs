@@ -275,6 +275,35 @@ impl AssetHub {
         }
     }
 
+    /// The device name `DotnsGateway::AccountNames` records for `account`, if
+    /// any: the lite label the gateway reserved for it.
+    ///
+    /// Intake reads it so a claim for an account that already has a device
+    /// name on Asset Hub is answered with that name, not given a second one.
+    /// The pallet only rejects a second label itself from the runtime that
+    /// added `AccountAlreadyHasDeviceName`. The map is written by
+    /// `reserve_name`, so it holds every device name the gateway issued.
+    pub async fn device_name_of(&self, account: [u8; 32]) -> anyhow::Result<Option<String>> {
+        let at = self.client.at_current_block().await?;
+        let address = subxt::dynamic::storage::<_, AccountNameRecord>(PALLET, "AccountNames");
+        let record = at
+            .storage()
+            .try_fetch(address, (AccountId32(account),))
+            .await?;
+        let Some(record) = record else {
+            return Ok(None);
+        };
+        let record = record
+            .decode()
+            .context("decoding DotnsGateway::AccountNames")?;
+        record
+            .lite
+            .map(|entry| {
+                String::from_utf8(entry.label).context("DotnsGateway::AccountNames lite label")
+            })
+            .transpose()
+    }
+
     /// The discriminators `00..=99` whose `base.NN` lite label is in
     /// `DotnsGateway::LiteLabelOwner`, in one batched read. Every lite label
     /// is there, since only the gateway issues them.
@@ -652,6 +681,21 @@ fn discriminators_of(present: BTreeSet<usize>) -> BTreeSet<u8> {
         .collect()
 }
 
+/// `DotnsGateway::AccountNames`'s value, naming only the field intake reads.
+#[derive(Debug, DecodeAsType)]
+#[decode_as_type(crate_path = "subxt::ext::scale_decode")]
+struct AccountNameRecord {
+    /// The account's device name, `<base>.<digits>`.
+    lite: Option<LiteEntry>,
+}
+
+/// One label in [`AccountNameRecord`], naming only its bytes.
+#[derive(Debug, DecodeAsType)]
+#[decode_as_type(crate_path = "subxt::ext::scale_decode")]
+struct LiteEntry {
+    label: Vec<u8>,
+}
+
 fn label_key(lite_label: &str) -> Value {
     Value::from_bytes(lite_label.as_bytes())
 }
@@ -659,6 +703,40 @@ fn label_key(lite_label: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The record `reserve_name` writes for an account with one device name.
+    fn account_names_value(label: &str) -> Value {
+        let lite = Value::named_composite([
+            ("label", Value::from_bytes(label.as_bytes())),
+            ("chat", Value::unnamed_variant("None", [])),
+        ]);
+        Value::named_composite([
+            ("lite", Value::unnamed_variant("Some", [lite])),
+            ("full", Value::unnamed_variant("None", [])),
+        ])
+    }
+
+    #[test]
+    fn the_device_name_reads_out_of_account_names_on_the_vendored_runtime() {
+        use subxt::ext::scale_encode::EncodeAsType as _;
+
+        let metadata = chain_types::asset_hub::metadata_arc();
+        let ty = metadata
+            .pallet_by_name(PALLET)
+            .and_then(|pallet| pallet.storage())
+            .and_then(|storage| storage.entry_by_name("AccountNames"))
+            .unwrap_or_else(|| panic!("no {PALLET}::AccountNames"))
+            .value_ty();
+        let bytes = account_names_value("alicex.07")
+            .encode_as_type(ty, metadata.types())
+            .expect("encodes as the AccountNames value");
+        let record = AccountNameRecord::decode_as_type(&mut &bytes[..], ty, metadata.types())
+            .expect("decodes as AccountNameRecord");
+        assert_eq!(
+            record.lite.map(|entry| entry.label),
+            Some(b"alicex.07".to_vec())
+        );
+    }
 
     /// `System::BlockWeights.per_class.normal.max_extrinsic` on next-asset-hub-paseo
     /// 3004000 and 3006000.

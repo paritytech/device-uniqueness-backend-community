@@ -167,6 +167,16 @@ impl Lane for Dotns {
     }
 
     async fn claim(pool: &PgPool, limit: i64) -> Result<Vec<Reservation>, sqlx::Error> {
+        // A duplicate can be assigned after migration 0016 ran (by a writer of
+        // the previous release), so its half is closed here, before it can be
+        // claimed, not only once at deploy.
+        let closed = outbox::abandon_duplicate_dotns(pool).await?;
+        if closed > 0 {
+            tracing::warn!(
+                closed,
+                "closed dotNS halves of duplicate claims: their account already holds a device name"
+            );
+        }
         outbox::claim_dotns_due(pool, limit).await
     }
 
@@ -249,6 +259,7 @@ impl Lane for Dotns {
         r: &Reservation,
         outcome: Outcome<'_>,
         fence: Option<&str>,
+        _ctx: Option<Window>,
     ) -> Result<(), WriterError> {
         use outbox::DotnsStatus as S;
         let (status, retry, err, op) = match outcome {
