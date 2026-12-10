@@ -7,10 +7,12 @@ use device_attestation::eligibility::{
 };
 use sqlx::Row as _;
 
+/// A reservation for an account of its own: one device name per account, so
+/// claims that share a candidate are answered with the first.
 fn reservation(base: &str, digits: &str) -> NewReservation {
     NewReservation {
         account_id: "voucher-test-account".to_string(),
-        candidate_account_id: "voucher-test-candidate".to_string(),
+        candidate_account_id: format!("voucher-test-candidate-{base}.{digits}"),
         base: base.to_string(),
         digits: digits.to_string(),
         full_username: format!("{base}.{digits}"),
@@ -101,7 +103,12 @@ async fn redeem_reserves_burns_once_and_preserves_the_voucher_on_conflict() {
 
     let key2 = format!("live-key2-{}", std::process::id());
     mint(&pool, &base, &key2, 3600).await;
-    match redeem_and_reserve(&pool, &key2, &reservation(&base, "01")).await {
+    // Another account asking for the taken name.
+    let taken = NewReservation {
+        candidate_account_id: format!("voucher-test-other-{base}"),
+        ..reservation(&base, "01")
+    };
+    match redeem_and_reserve(&pool, &key2, &taken).await {
         Err(RedeemError::Conflict) => {}
         other => panic!("expected Conflict, got {other:?}"),
     }
@@ -109,6 +116,25 @@ async fn redeem_reserves_burns_once_and_preserves_the_voucher_on_conflict() {
         voucher_state(&pool, &key2).await.unwrap(),
         VoucherState::Redeemable,
         "a username conflict must not consume the voucher"
+    );
+
+    // The first claim's account asking again, for another name: answered with
+    // its claim, and the voucher is kept.
+    let again = NewReservation {
+        candidate_account_id: reservation(&base, "01").candidate_account_id,
+        ..reservation(&base, "04")
+    };
+    match redeem_and_reserve(&pool, &key2, &again).await {
+        Err(RedeemError::CandidateHasClaim(live)) => {
+            assert_eq!(live.id, id);
+            assert_eq!(live.full_username, format!("{base}.01"));
+        }
+        other => panic!("expected the first claim back, got {other:?}"),
+    }
+    assert_eq!(
+        voucher_state(&pool, &key2).await.unwrap(),
+        VoucherState::Redeemable,
+        "a candidate that already has a claim must not consume the voucher"
     );
 
     let key3 = format!("live-key3-{}", std::process::id());

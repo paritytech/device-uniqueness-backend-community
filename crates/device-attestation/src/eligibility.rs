@@ -92,6 +92,10 @@ pub enum RedeemError {
     /// burn (lost a concurrent redeem race, or expired in between).
     #[error("voucher no longer redeemable")]
     Voucher(VoucherError),
+    /// The candidate already holds a live claim, read under the candidate
+    /// lock; the voucher is NOT consumed.
+    #[error("the candidate already holds {}", .0.full_username)]
+    CandidateHasClaim(outbox::LiveClaim),
     /// Any other database failure.
     #[error(transparent)]
     Db(#[from] sqlx::Error),
@@ -103,12 +107,19 @@ pub enum RedeemError {
 /// now()`), so a concurrent redeem of the same key loses cleanly; the
 /// reservation insert shares the transaction, so a username conflict rolls
 /// the burn back and the voucher stays redeemable.
+///
+/// A candidate that already holds a live claim, read under the candidate lock
+/// before the burn, is refused with [`RedeemError::CandidateHasClaim`] and keeps
+/// its voucher: one device name per account, as on the capped lane.
 pub async fn redeem_and_reserve(
     pool: &PgPool,
     key: &str,
     new: &NewReservation,
 ) -> Result<i64, RedeemError> {
     let mut tx = pool.begin().await?;
+    if let Some(live) = outbox::locked_live_claim(&mut tx, &new.candidate_account_id).await? {
+        return Err(RedeemError::CandidateHasClaim(live));
+    }
     let burned = sqlx::query(
         "UPDATE registration_vouchers SET used_at = now() \
          WHERE key_hash = $1 AND used_at IS NULL AND expires_at > now() \
@@ -134,6 +145,8 @@ pub async fn redeem_and_reserve(
         // `insert` never caps: voucher claims are exempt from the per-subject
         // limit, so this arm is unreachable.
         InsertError::TooManyOpenClaims => RedeemError::Conflict,
+        // Only `insert_capped` checks the candidate; checked above instead.
+        InsertError::CandidateHasClaim(live) => RedeemError::CandidateHasClaim(live),
         InsertError::Db(e) => RedeemError::Db(e),
     })?;
     tx.commit().await?;

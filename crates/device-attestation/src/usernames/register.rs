@@ -92,7 +92,17 @@ const DEVICE_TOKEN_HEADER: &str = "Device-Token-iOS";
           `GET /api/v1/registration/queue` for updates). A down queue service falls back to the \
           direct registration path (no queue fields). With `REGISTRATION_VOUCHERS_ENABLED`, a valid \
           `lifetimePoUDVoucher` bypasses the device gate and the queue: the reservation goes straight \
-          to the writer and the body carries `registrationOutcome: \"INSTANT\"`.",
+          to the writer and the body carries `registrationOutcome: \"INSTANT\"`. \
+          One device name per account: when `candidateAccountId` already holds a claim (any status but \
+          failed, made by any subject) or a device name on Asset Hub, the request is answered with \
+          *that* name instead, whatever `username` it asked for, and nothing new is stored. The body \
+          carries `registrationOutcome: \"QUEUED\"` and the queue standing only while that claim is \
+          queued. A claim refused by any later check is answered the same way when the account holds \
+          a claim by then, so a client re-sending a claim after a lost response gets its first claim \
+          back even while that first claim is still being stored. The account is matched by its \
+          bytes, whatever SS58 prefix it is spelled with. When that claim has landed on People but \
+          its dotNS reservation failed or expired, a request for the same name with a newer `dotns` \
+          signature re-opens the reservation.",
          body = RegisterResponse,
          example = json!({ "base_username": "tallesx", "digits": "07", "username": "tallesx.07" })),
         (status = 200, description = "The device is not eligible for a free registration: \
@@ -186,14 +196,56 @@ pub async fn register(
     let signature_form = crate::signature::account_signature_form(at.metadata_ref(), PEOPLE_PALLET);
     let shape = attest_shape_at(&at)?;
     let accepted_version: PayloadVersion = shape.payload_version();
-    let mut parsed = validate_register(&value, &state.config, &signature_form, accepted_version)?;
+    let parsed = validate_register(&value, &state.config, &signature_form, accepted_version)?;
 
-    let base = claim_state_at(&state, &parsed.username, &at, shape).await?;
+    // One device name per account. Checked once the signatures prove the
+    // caller holds the candidate, and before anything that could refuse a
+    // re-sent claim: its preferred digits and reserved name are the first
+    // claim's, now taken by that claim itself.
+    if let Some(existing) = existing_name(&state, &parsed.candidate_account_id).await? {
+        if let ExistingName::Claim(live) = &existing {
+            rearm_dead_dotns(&state, live, &parsed).await?;
+        }
+        return Ok(existing_name_response(&state, existing).await);
+    }
+
+    let candidate = parsed.candidate_account_id.clone();
+    let outcome = claim_new(&state, &auth, &headers, &value, parsed, &at, shape).await;
+    // A copy of this claim that was still being stored when the check above
+    // ran can refuse this one in any of the checks that follow: its digits,
+    // its reserved name, the device's free slot, the evidence challenge or the
+    // device record are the first copy's now. Whatever refused it, a claim the
+    // account holds now is the answer. One read, on refusals only.
+    if matches!(&outcome, Ok(response) if response.status() == StatusCode::ACCEPTED) {
+        return outcome;
+    }
+    match outbox::live_claim_of(&state.pool, &candidate).await {
+        Ok(Some(live)) => Ok(existing_name_response(&state, ExistingName::Claim(live)).await),
+        Ok(None) => outcome,
+        Err(e) => {
+            tracing::warn!(error = ?e, "re-reading the candidate's live claim after a refusal failed");
+            outcome
+        }
+    }
+}
+
+/// Everything [`register`] does for a candidate that held no claim when it
+/// looked: allocate a digit, run the device gates and store the claim.
+async fn claim_new(
+    state: &AppState,
+    auth: &AuthSubject,
+    headers: &HeaderMap,
+    value: &Value,
+    mut parsed: ParsedRegister,
+    at: &crate::chain::people::PeopleAt,
+    shape: crate::chain::attest::AttestShape,
+) -> UsernamesResult<Response> {
+    let base = claim_state_at(state, &parsed.username, at, shape).await?;
     if let Some(reserved) = reserved_name(&parsed) {
         let reservation = if reserved == parsed.username {
             base.reservation
         } else {
-            reservation_state(&state, reserved, shape).await?
+            reservation_state(state, reserved, shape).await?
         };
         if reservation.rejects() {
             return Err(UsernamesError::FullNameUnavailable {
@@ -205,7 +257,7 @@ pub async fn register(
     let digits = format!("{digit:02}");
     let full_username = format!("{}.{digits}", parsed.username);
     let voucher = parsed.voucher.take();
-    let new = build_reservation(&auth, parsed, &digits, &full_username);
+    let new = build_reservation(auth, parsed, &digits, &full_username);
 
     // Voucher precedence (spec order): a submitted
     // voucher resolves the claim before the DeviceCheck/PoUD gate ever runs —
@@ -238,6 +290,9 @@ pub async fn register(
             Err(eligibility::RedeemError::Voucher(reason)) => {
                 return Err(UsernamesError::Voucher(reason))
             }
+            Err(eligibility::RedeemError::CandidateHasClaim(live)) => {
+                return Ok(existing_name_response(state, ExistingName::Claim(live)).await)
+            }
             Err(eligibility::RedeemError::Db(e)) => {
                 tracing::error!(error = ?e, "voucher redeem + reservation insert failed");
                 return Err(UsernamesError::PersistenceFailed);
@@ -259,7 +314,7 @@ pub async fn register(
     }
 
     // The Android twin of the iOS DeviceCheck gate below.
-    let widevine_device = match widevine_gate(&state, &auth, &value).await? {
+    let widevine_device = match widevine_gate(state, auth, value).await? {
         WidevineGate::Proceed(device) => device,
         WidevineGate::Ineligible => return Ok(device_ineligible()),
     };
@@ -273,7 +328,7 @@ pub async fn register(
     let (mark_token, device_check_available): (Option<Vec<u8>>, Option<bool>) =
         match state.device_check.as_ref().filter(|_| is_ios) {
             Some(client) => {
-                let device_token = device_token_bytes(&headers);
+                let device_token = device_token_bytes(headers);
                 let verdict = device_check::evaluate(client, device_token.as_deref()).await;
                 match device_check::decide_gate(verdict, state.config.enforce_auth) {
                     // "Seen device" is the ineligible outcome, never an error.
@@ -307,7 +362,7 @@ pub async fn register(
     };
 
     match reserve(
-        &state,
+        state,
         &new,
         mark_token.as_deref(),
         group,
@@ -318,23 +373,8 @@ pub async fn register(
         ReserveOutcome::Reserved(id) => {
             tracing::info!(id, username = %full_username, queued = queue_lane, "username reserved");
 
-            // The row is durably queued at this point, so a failed standing
-            // read only degrades the response (no `queue` data), never the
-            // claim itself.
             let queue = match group {
-                Some(group) => match queue::queued_snapshot(&state.pool).await {
-                    Ok(snapshot) => queue::drain_estimate(&snapshot, id).map(|estimate| {
-                        queue::QueueStatusResponse {
-                            queue_position: estimate.position,
-                            group,
-                            estimated_iterations_remaining: estimate.iterations,
-                        }
-                    }),
-                    Err(e) => {
-                        tracing::warn!(id, error = %e, "queue standing read failed after enqueue");
-                        None
-                    }
-                },
+                Some(group) => queue_standing(state, id, group).await,
                 None => None,
             };
 
@@ -354,6 +394,166 @@ pub async fn register(
         // Lost the claim race: a concurrent request took this device's free
         // slot. Same outcome as `Blocked` — a 200, never an error.
         ReserveOutcome::DeviceAlreadyClaimed => Ok(device_ineligible()),
+        // A claim for the same candidate was stored since the check above,
+        // most likely the first copy of a re-sent request.
+        ReserveOutcome::CandidateHasClaim(live) => {
+            Ok(existing_name_response(state, ExistingName::Claim(live)).await)
+        }
+    }
+}
+
+/// A device name the candidate account already holds or is being given.
+enum ExistingName {
+    /// A claim in the outbox that landed or can still land.
+    Claim(outbox::LiveClaim),
+    /// A device name Asset Hub's `DotnsGateway::AccountNames` records for the
+    /// candidate, with no live claim here: issued before this outbox, or
+    /// through another deployment.
+    OnChain(String),
+}
+
+/// The device name `candidate` already holds, if any: a live claim in the
+/// outbox first, then Asset Hub.
+///
+/// People registers a candidate once, so a second claim could only fail on
+/// chain. A client that re-sends a claim after a lost response must get the
+/// first claim back, not a `409` it would read as "taken" and answer with a
+/// claim on the next free digit.
+async fn existing_name(state: &AppState, candidate: &str) -> UsernamesResult<Option<ExistingName>> {
+    use std::str::FromStr as _;
+
+    let live = outbox::live_claim_of(&state.pool, candidate)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = ?e, "reading the candidate's live claim failed");
+            UsernamesError::PersistenceFailed
+        })?;
+    if let Some(live) = live {
+        return Ok(Some(ExistingName::Claim(live)));
+    }
+    // Validation already parsed it; a failure here is a bug, not the client's.
+    let account = subxt::utils::AccountId32::from_str(candidate)
+        .map_err(|e| UsernamesError::Internal(anyhow::anyhow!("candidate SS58: {e}")))?;
+    let on_chain = state
+        .asset_hub
+        .device_name_of(account.0)
+        .await
+        .map_err(UsernamesError::from)?;
+    Ok(on_chain.map(ExistingName::OnChain))
+}
+
+/// Give an `ASSIGNED` claim whose dotNS half died another go at its own name,
+/// with the fresh reservation signature this request carries.
+///
+/// People registered the candidate under `live`, so its name is the account's
+/// for good; what can still be missing is that name on Asset Hub, when the
+/// reservation expired, was signed wrong, or failed. A second claim cannot
+/// fix that (it could only reserve a different name), so a request for the
+/// same name that carries a `dotns` block re-opens the existing row's dotNS
+/// half instead ([`outbox::rearm_dotns`] lists when). Anything else is left as
+/// it is, and the request is answered with the name either way.
+async fn rearm_dead_dotns(
+    state: &AppState,
+    live: &outbox::LiveClaim,
+    parsed: &ParsedRegister,
+) -> UsernamesResult<()> {
+    let Some(dotns) = parsed.dotns.as_ref().filter(|_| live.dotns_dead()) else {
+        return Ok(());
+    };
+    let rearm = outbox::DotnsRearm {
+        base: &parsed.username,
+        identifier_key: &parsed.identifier_key,
+        reserved_username: dotns.reserved_username.as_deref(),
+        signature: &dotns.signature,
+        signed_at: dotns.signed_at,
+    };
+    let persistence = |e: sqlx::Error| {
+        tracing::error!(error = ?e, id = live.id, "re-arming the claim's dotNS half failed");
+        UsernamesError::PersistenceFailed
+    };
+    let mut tx = state.pool.begin().await.map_err(persistence)?;
+    outbox::lock_candidate(&mut *tx, &parsed.candidate_account_id)
+        .await
+        .map_err(persistence)?;
+    let rearmed = outbox::rearm_dotns(&mut *tx, live.id, &rearm)
+        .await
+        .map_err(persistence)?;
+    tx.commit().await.map_err(persistence)?;
+    if rearmed {
+        tracing::info!(
+            id = live.id,
+            username = %live.full_username,
+            "dotNS half re-armed with a fresh reservation signature"
+        );
+    }
+    Ok(())
+}
+
+/// The `202` for a claim answered with the candidate's existing device name.
+/// Nothing is stored and no device slot, challenge or voucher is spent. A
+/// queued claim carries its standing, as on enqueue.
+async fn existing_name_response(state: &AppState, existing: ExistingName) -> Response {
+    let (username, queued) = match &existing {
+        ExistingName::Claim(live) => {
+            let queued = (live.status == outbox::Status::Queued).then(|| {
+                // The stored group is written from `intake_group`, so 1..=4.
+                (live.id, live.queue_group.clamp(1, 4) as u8)
+            });
+            (live.full_username.clone(), queued)
+        }
+        ExistingName::OnChain(name) => (name.clone(), None),
+    };
+    tracing::info!(
+        %username,
+        source = match existing {
+            ExistingName::Claim(_) => "outbox",
+            ExistingName::OnChain(_) => "asset_hub",
+        },
+        "claim answered with the candidate's existing device name"
+    );
+    let (base, digits) = username
+        .split_once('.')
+        .map_or((username.clone(), String::new()), |(base, digits)| {
+            (base.to_string(), digits.to_string())
+        });
+    let queue = match queued {
+        Some((id, group)) => queue_standing(state, id, group).await,
+        None => None,
+    };
+    (
+        StatusCode::ACCEPTED,
+        Json(RegisterResponse {
+            base_username: base,
+            digits,
+            username,
+            device_check_available: None,
+            registration_outcome: queued.map(|_| "QUEUED".to_string()),
+            queue,
+        }),
+    )
+        .into_response()
+}
+
+/// A queued claim's standing in the current queue snapshot. The row is durably
+/// stored already, so a failed read only leaves the `queue` data out of the
+/// response, never fails the claim.
+async fn queue_standing(
+    state: &AppState,
+    id: i64,
+    group: u8,
+) -> Option<queue::QueueStatusResponse> {
+    match queue::queued_snapshot(&state.pool).await {
+        Ok(snapshot) => {
+            queue::drain_estimate(&snapshot, id).map(|estimate| queue::QueueStatusResponse {
+                queue_position: estimate.position,
+                group,
+                estimated_iterations_remaining: estimate.iterations,
+            })
+        }
+        Err(e) => {
+            tracing::warn!(id, error = %e, "queue standing read failed");
+            None
+        }
     }
 }
 
@@ -527,6 +727,9 @@ async fn widevine_gate(
 enum ReserveOutcome {
     Reserved(i64),
     DeviceAlreadyClaimed,
+    /// The candidate's live claim, stored by a concurrent request after the
+    /// handler's own check. Nothing was stored and no device slot spent.
+    CandidateHasClaim(outbox::LiveClaim),
 }
 
 /// Persist the reservation.
@@ -575,6 +778,9 @@ async fn reserve(
             Ok(id) => id,
             Err(InsertError::Conflict) => return Err(conflict()),
             Err(InsertError::TooManyOpenClaims) => return Err(busy()),
+            Err(InsertError::CandidateHasClaim(live)) => {
+                return Ok(ReserveOutcome::CandidateHasClaim(live))
+            }
             Err(InsertError::Db(e)) => {
                 tracing::error!(error = ?e, "reservation outbox insert failed");
                 return Err(UsernamesError::PersistenceFailed);
@@ -604,6 +810,9 @@ async fn reserve(
             Ok(id) => Ok(ReserveOutcome::Reserved(id)),
             Err(InsertError::Conflict) => Err(conflict()),
             Err(InsertError::TooManyOpenClaims) => Err(busy()),
+            Err(InsertError::CandidateHasClaim(live)) => {
+                Ok(ReserveOutcome::CandidateHasClaim(live))
+            }
             Err(InsertError::Db(e)) => {
                 tracing::error!(error = ?e, "reservation outbox insert failed");
                 Err(UsernamesError::PersistenceFailed)
@@ -657,6 +866,10 @@ async fn reserve(
         Ok(id) => id,
         Err(InsertError::Conflict) => return Err(conflict()),
         Err(InsertError::TooManyOpenClaims) => return Err(busy()),
+        // Before the device is marked, so the slot is kept.
+        Err(InsertError::CandidateHasClaim(live)) => {
+            return Ok(ReserveOutcome::CandidateHasClaim(live))
+        }
         Err(InsertError::Db(e)) => {
             tracing::error!(error = ?e, "reservation outbox insert failed");
             return Err(UsernamesError::PersistenceFailed);

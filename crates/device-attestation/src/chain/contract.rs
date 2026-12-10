@@ -10,10 +10,15 @@
 //! neither.
 
 use chain_types::contract::{
-    constant_reads_as, is_sequence, storage_key_takes, storage_value_reads_as, storage_value_type,
-    Contract, Item, Requirement, Shape, ACCOUNT_TYPES, ASSET_HUB_SIGNING, PEOPLE_SIGNING,
+    constant_reads_as, field_type, is_sequence, storage_key_takes, storage_value_reads_as,
+    storage_value_type, Contract, Item, Requirement, Shape, ACCOUNT_TYPES, ASSET_HUB_SIGNING,
+    PEOPLE_SIGNING,
 };
-use subxt::utils::AccountId32;
+use scale_info::{PortableRegistry, TypeDef};
+use subxt::{
+    ext::{scale_decode::DecodeAsType, scale_encode::EncodeAsType},
+    utils::AccountId32,
+};
 
 use super::attest::AttestShape;
 
@@ -139,6 +144,59 @@ const ITEM_FAILED: Item = Item::event("Utility", "ItemFailed");
 // Asset Hub.
 
 const LITE_LABEL_OWNER: Item = Item::storage("DotnsGateway", "LiteLabelOwner", 1);
+const ACCOUNT_NAMES: Item = Item::storage("DotnsGateway", "AccountNames", 1);
+
+// The types [`super::asset_hub`] reads these Asset Hub items with.
+
+/// `AccountNames` is keyed by account. Intake reads only `lite.label` out of
+/// its value (`AccountNameRecord`), an `Option` of a struct whose `label` is
+/// bytes, so that path is what is checked, not the fields beside it.
+const ACCOUNT_NAMES_TYPES: Requirement = Requirement::Check {
+    name: "DotnsGateway::AccountNames types",
+    check: |metadata| {
+        let label = storage_value_type(metadata, "DotnsGateway", "AccountNames")
+            .map_or(Ok(()), |value| lite_label_reads(metadata.types(), value))
+            .map_err(|error| format!("DotnsGateway::AccountNames's value: {error}"));
+        all([
+            storage_key_takes(metadata, "DotnsGateway", "AccountNames", &SAMPLE_ACCOUNT),
+            label,
+        ])
+    },
+};
+
+/// Why `lite.label` inside `record` does not read as the bytes the code
+/// decodes it into.
+fn lite_label_reads(types: &PortableRegistry, record: u32) -> Result<(), String> {
+    let lite = field_type(types, record, &["lite"])?;
+    let entry = option_inner(types, lite).ok_or("lite is not an Option of one value")?;
+    let label = field_type(types, entry, &["label"]).map_err(|error| format!("lite: {error}"))?;
+    SAMPLE_NAME
+        .to_vec()
+        .encode_as_type(label, types)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| {
+            Vec::<u8>::decode_as_type(&mut &bytes[..], label, types)
+                .map_err(|error| error.to_string())
+        })
+        .map(drop)
+        .map_err(|error| format!("lite.label does not read as bytes: {error}"))
+}
+
+/// The type an `Option` whose type is `option` holds, or `None` when it is not
+/// an enum with a `Some` of one field.
+fn option_inner(types: &PortableRegistry, option: u32) -> Option<u32> {
+    let TypeDef::Variant(variants) = &types.resolve(option)?.type_def else {
+        return None;
+    };
+    let some = variants
+        .variants
+        .iter()
+        .find(|variant| variant.name == "Some")?;
+    let [inner] = some.fields.as_slice() else {
+        return None;
+    };
+    Some(inner.ty.id)
+}
 const DISPATCHER_ADDRESS: Item = Item::storage("DotnsGateway", "DispatcherAddress", 0);
 const REVIVE_CALL_API: Item = Item::runtime_api("ReviveApi", "call");
 
@@ -194,12 +252,14 @@ pub fn api_people(queue_enabled: bool) -> Vec<Contract> {
     contracts
 }
 
-/// `device-attestation-api` on Asset Hub: lite-label availability and the dotNS
-/// contract reads.
+/// `device-attestation-api` on Asset Hub: lite-label availability, the device
+/// name an account already holds, and the dotNS contract reads.
 pub const API_ASSET_HUB: Contract = Contract {
     chain: ASSET_HUB,
     requirements: &[
         Requirement::One(LITE_LABEL_OWNER),
+        Requirement::One(ACCOUNT_NAMES),
+        ACCOUNT_NAMES_TYPES,
         Requirement::One(DISPATCHER_ADDRESS),
         Requirement::One(REVIVE_CALL_API),
     ],
@@ -379,5 +439,34 @@ mod tests {
             );
         }
         assert!(checked > 0, "no fixture keeps device names");
+    }
+
+    /// `AccountNames`' value is checked along the path intake reads, and a
+    /// value without it is refused.
+    #[test]
+    fn an_account_names_value_without_a_lite_label_is_refused() {
+        for fixture in AssetHub::ALL {
+            let metadata = fixture.metadata();
+            let types = metadata.types();
+            let record = storage_value_type(&metadata, "DotnsGateway", "AccountNames")
+                .unwrap_or_else(|| panic!("{fixture:?}: no DotnsGateway::AccountNames"));
+            lite_label_reads(types, record).unwrap_or_else(|error| panic!("{fixture:?}: {error}"));
+
+            let lite = field_type(types, record, &["lite"]).expect("lite");
+            assert!(lite_label_reads(types, lite).is_err(), "{fixture:?}");
+            let account = storage_value_type(&metadata, "System", "Account")
+                .unwrap_or_else(|| panic!("{fixture:?}: no System::Account"));
+            assert!(lite_label_reads(types, account).is_err(), "{fixture:?}");
+            assert!(
+                storage_key_takes(
+                    &metadata,
+                    "DotnsGateway",
+                    "AccountNames",
+                    &SAMPLE_NAME.to_vec()
+                )
+                .is_err(),
+                "{fixture:?}"
+            );
+        }
     }
 }

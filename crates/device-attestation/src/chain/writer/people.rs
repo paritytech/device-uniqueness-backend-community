@@ -20,7 +20,7 @@ use super::{
     observe::record_submit_outcome,
     tx::{build_registration_batch_tx, build_registration_tx},
 };
-use crate::chain::attest::PayloadVersion;
+use crate::chain::attest::{AttestShape, PayloadVersion};
 use crate::chain::{
     lease,
     outbox::{self, Guard, Reservation},
@@ -207,6 +207,7 @@ impl Lane for People {
         r: &Reservation,
         outcome: Outcome<'_>,
         _fence: Option<&str>,
+        runtime: Option<PeopleRuntime>,
     ) -> Result<(), WriterError> {
         match outcome {
             Outcome::Landed | Outcome::Observed => {
@@ -214,11 +215,42 @@ impl Lane for People {
                 if !lease::fence(&mut tx, &guard.lease_name, &guard.holder_id, guard.epoch).await? {
                     return Err(WriterError::LeaseLost(Op::Landing));
                 }
+                // A candidate registers once. Whether the chain can say under
+                // which row depends on the runtime: one that keeps usernames
+                // answers "already landed" by the row's own name, so its
+                // verdict is this row's and wins over the outbox. One without
+                // them only shows that the candidate is registered, so a
+                // second row reads as landed too; there the first row assigned
+                // holds the registration. With the runtime unknown, the
+                // outbox decides: a second name is the worse mistake.
+                if !names_tell_rows_apart(runtime) {
+                    if let Some(held) =
+                        outbox::other_assigned_name(&mut *tx, &r.candidate_account_id, r.id).await?
+                    {
+                        drop(tx);
+                        let reason =
+                            format!("{DUPLICATE_CANDIDATE}: the candidate already holds {held}");
+                        return fail(pool, guard, r, &reason).await;
+                    }
+                }
                 if !outbox::mark_assigned(&mut *tx, guard, r.id).await? {
                     return Err(WriterError::LeaseLost(Op::Landing));
                 }
+                // A row a writer before this release assigned on
+                // `AlreadyRegistered` may hold the account already; only one
+                // of the two names may reach Asset Hub.
+                let closed = outbox::settle_duplicate_dotns(&mut tx, r.id).await?;
                 crate::widevine::store::consume_for_reservation(&mut *tx, r.id).await?;
                 tx.commit().await?;
+                if closed > 0 {
+                    tracing::warn!(
+                        id = r.id,
+                        username = %r.full_username,
+                        closed,
+                        "another row was assigned to this candidate; dotNS halves closed so \
+                         the account keeps one name on Asset Hub"
+                    );
+                }
                 record_submit_outcome(Self::NAME, "ok");
                 let waited = (OffsetDateTime::now_utc() - r.created_at).as_seconds_f64();
                 if outcome == Outcome::Landed {
@@ -275,34 +307,57 @@ impl Lane for People {
                 observe_defer(Self::NAME, r, until, reason, cause);
             }
             Outcome::Failed(reason) | Outcome::Expired(reason) => {
-                let mut tx = pool.begin().await?;
-                if !lease::fence(&mut tx, &guard.lease_name, &guard.holder_id, guard.epoch).await? {
-                    return Err(WriterError::LeaseLost(Op::Failing));
-                }
-                if !outbox::mark_failed(&mut *tx, guard, r.id, reason).await? {
-                    return Err(WriterError::LeaseLost(Op::Failing));
-                }
-                let released =
-                    crate::widevine::store::release_for_reservation(&mut *tx, r.id).await?;
-                tx.commit().await?;
-                if released {
-                    tracing::info!(
-                        id = r.id,
-                        "widevine device record released with the failed claim"
-                    );
-                }
-                record_submit_outcome(Self::NAME, "terminal");
-                tracing::warn!(
-                    id = r.id,
-                    username = %r.full_username,
-                    payload_version = r.payload_version,
-                    reason,
-                    "registration failed terminally"
-                );
+                fail(pool, guard, r, reason).await?;
             }
         }
         Ok(())
     }
+}
+
+/// Why a row that read as landed was failed instead: its candidate is already
+/// registered under another row.
+const DUPLICATE_CANDIDATE: &str = "not assigned, candidate already registered";
+
+/// Whether the People runtime's "already landed" reads are keyed by the row's
+/// own name (`Resources::UsernameOwnerOf`), so a row they show as landed is the
+/// row that holds the candidate's registration. `None`, the runtime unread,
+/// reads as no.
+fn names_tell_rows_apart(runtime: Option<PeopleRuntime>) -> bool {
+    runtime.is_some_and(|runtime| runtime.attest_shape == AttestShape::WithUsername)
+}
+
+/// Fail `r` terminally, releasing its Widevine device record with it. Its open
+/// dotNS half is closed as `ABANDONED` by the same write.
+async fn fail(
+    pool: &PgPool,
+    guard: &Guard,
+    r: &Reservation,
+    reason: &str,
+) -> Result<(), WriterError> {
+    let mut tx = pool.begin().await?;
+    if !lease::fence(&mut tx, &guard.lease_name, &guard.holder_id, guard.epoch).await? {
+        return Err(WriterError::LeaseLost(Op::Failing));
+    }
+    if !outbox::mark_failed(&mut *tx, guard, r.id, reason).await? {
+        return Err(WriterError::LeaseLost(Op::Failing));
+    }
+    let released = crate::widevine::store::release_for_reservation(&mut *tx, r.id).await?;
+    tx.commit().await?;
+    if released {
+        tracing::info!(
+            id = r.id,
+            "widevine device record released with the failed claim"
+        );
+    }
+    record_submit_outcome(People::NAME, "terminal");
+    tracing::warn!(
+        id = r.id,
+        username = %r.full_username,
+        payload_version = r.payload_version,
+        reason,
+        "registration failed terminally"
+    );
+    Ok(())
 }
 
 async fn sign(
@@ -381,7 +436,6 @@ async fn mark(cx: &Cx<'_>, r: &Reservation, tx_hash: &str, nonce: u64) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chain::attest::AttestShape;
     use crate::chain::writer::fixtures::{
         reservation, sign_people_consumer, signed_people_reservation, PEOPLE_ATTESTER as ATTESTER,
     };
@@ -611,5 +665,317 @@ mod tests {
             "a row failing both checks is reported for its version, since re-signing \
              in the old format would not help"
         );
+    }
+}
+
+/// The duplicate-candidate guard against a real database: [`People::record`]
+/// is the only path that writes a People row `ASSIGNED`, so it is driven
+/// directly with the outcomes the engine hands it, under each runtime shape.
+#[cfg(test)]
+mod duplicate_guard_live {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::chain::outbox::NewReservation;
+    use crate::chain::writer::fixtures::{reservation, EXCLUSIVE_LOCK, PEOPLE_ATTESTER};
+    use crate::signature::AccountSignatureForm;
+    use crate::widevine::store::{self as widevine, PendingDevice};
+
+    fn runtime(attest_shape: AttestShape) -> Option<PeopleRuntime> {
+        Some(PeopleRuntime {
+            signature_form: AccountSignatureForm::Plain,
+            attest_shape,
+            attester: PEOPLE_ATTESTER,
+        })
+    }
+
+    fn new_row(candidate: &str, base: &str, digits: &str) -> NewReservation {
+        NewReservation {
+            account_id: format!("guard-subject-{digits}"),
+            candidate_account_id: candidate.to_string(),
+            base: base.to_string(),
+            digits: digits.to_string(),
+            full_username: format!("{base}.{digits}"),
+            candidate_signature: vec![1; 64],
+            ring_vrf_key: vec![2; 32],
+            proof_of_ownership: vec![3; 64],
+            consumer_registration_signature: vec![4; 64],
+            identifier_key: vec![5; 65],
+            dotns_signature: Some(vec![6; 64]),
+            dotns_signed_at: Some(1_750_000_000),
+            reserved_username: None,
+            payload_version: 1,
+        }
+    }
+
+    /// The claimed row the engine would hand `record`, for stored row `id`.
+    fn claimed(id: i64, new: &NewReservation) -> Reservation {
+        Reservation {
+            id,
+            full_username: new.full_username.clone(),
+            candidate_account_id: new.candidate_account_id.clone(),
+            created_at: OffsetDateTime::now_utc(),
+            ..reservation()
+        }
+    }
+
+    async fn state(pool: &PgPool, id: i64) -> (String, Option<String>, Option<String>) {
+        let row = sqlx::query(
+            "SELECT status, last_error, dotns_status FROM username_reservations WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .expect("row");
+        use sqlx::Row as _;
+        (
+            row.get("status"),
+            row.get("last_error"),
+            row.get("dotns_status"),
+        )
+    }
+
+    /// A database, a held lease and two stored rows for one candidate, named
+    /// apart by `tag`. [`Setup::clean`] removes them. The rows carry a dotNS
+    /// half, so the setup holds [`EXCLUSIVE_LOCK`] until it is dropped.
+    struct Setup {
+        _lock: sqlx::PgConnection,
+        pool: PgPool,
+        guard: Guard,
+        base: String,
+        first: (i64, NewReservation),
+        second: (i64, NewReservation),
+    }
+
+    impl Setup {
+        async fn new(tag: &str) -> Self {
+            let database_url = std::env::var("DEVICE_ATTESTATION_TEST_DATABASE_URL")
+                .expect("DEVICE_ATTESTATION_TEST_DATABASE_URL is required");
+            let mut lock = <sqlx::PgConnection as sqlx::Connection>::connect(&database_url)
+                .await
+                .expect("connect for the advisory lock");
+            sqlx::query("SELECT pg_advisory_lock($1)")
+                .bind(EXCLUSIVE_LOCK)
+                .execute(&mut lock)
+                .await
+                .expect("take the exclusive test lock");
+            let pool = crate::db::connect(&database_url)
+                .await
+                .expect("connect and migrate");
+            let pid = std::process::id();
+            let base = format!("guard{tag}{pid}");
+            let candidate = format!("guard-candidate-{tag}-{pid}");
+            let lease_name = format!("guard-test-{tag}-{pid}");
+            let epoch = lease::try_acquire(&pool, &lease_name, "holder", Duration::from_secs(60))
+                .await
+                .expect("lease")
+                .expect("free lease");
+            let guard = Guard {
+                lease_name,
+                holder_id: "holder".to_string(),
+                epoch,
+            };
+            let first_new = new_row(&candidate, &base, "01");
+            let first = outbox::insert(&pool, &first_new).await.expect("first row");
+            let second_new = new_row(&candidate, &base, "02");
+            let second = outbox::insert(&pool, &second_new)
+                .await
+                .expect("second row");
+            Self {
+                _lock: lock,
+                pool,
+                guard,
+                base,
+                first: (first, first_new),
+                second: (second, second_new),
+            }
+        }
+
+        async fn record(
+            &self,
+            row: &(i64, NewReservation),
+            outcome: Outcome<'_>,
+            shape: AttestShape,
+        ) {
+            People::record(
+                &self.pool,
+                &self.guard,
+                &claimed(row.0, &row.1),
+                outcome,
+                None,
+                runtime(shape),
+            )
+            .await
+            .expect("record");
+        }
+
+        async fn clean(self) {
+            sqlx::query("DELETE FROM username_reservations WHERE base = $1")
+                .bind(&self.base)
+                .execute(&self.pool)
+                .await
+                .expect("clean rows");
+            sqlx::query("DELETE FROM writer_lease WHERE name = $1")
+                .bind(&self.guard.lease_name)
+                .execute(&self.pool)
+                .await
+                .expect("clean lease");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
+    async fn without_usernames_a_second_row_for_an_assigned_candidate_fails() {
+        let setup = Setup::new("bare").await;
+        let (first, second) = (setup.first.0, setup.second.0);
+        let pid = std::process::id();
+        let device = PendingDevice {
+            hmac: [u8::try_from(pid % 251).unwrap(); 32],
+        };
+        sqlx::query("DELETE FROM widevine_devices WHERE device_hmac = $1")
+            .bind(&device.hmac[..])
+            .execute(&setup.pool)
+            .await
+            .expect("pre-clean device");
+        widevine::insert_pending(&setup.pool, &device, second)
+            .await
+            .expect("the second claim's device record");
+
+        // The first claim is the candidate's registration.
+        setup
+            .record(&setup.first, Outcome::Landed, AttestShape::WithoutUsername)
+            .await;
+        assert_eq!(state(&setup.pool, first).await.0, "ASSIGNED");
+
+        // The second reads as landed too: on a runtime without usernames the
+        // chain only shows that the candidate is registered.
+        setup
+            .record(
+                &setup.second,
+                Outcome::Observed,
+                AttestShape::WithoutUsername,
+            )
+            .await;
+        let (status, last_error, dotns) = state(&setup.pool, second).await;
+        assert_eq!(status, "FAILED_TERMINAL");
+        let last_error = last_error.expect("a reason");
+        assert!(
+            last_error.starts_with(DUPLICATE_CANDIDATE)
+                && last_error.ends_with(&format!("{}.01", setup.base)),
+            "names the holding row: {last_error}"
+        );
+        assert_eq!(
+            dotns.as_deref(),
+            Some("ABANDONED"),
+            "its label never reaches Asset Hub"
+        );
+        assert!(
+            !widevine::seen(&setup.pool, &device.hmac)
+                .await
+                .expect("read"),
+            "the duplicate's device record is released"
+        );
+        assert_eq!(
+            state(&setup.pool, first).await,
+            ("ASSIGNED".to_string(), None, Some("PENDING".to_string())),
+            "the first claim is untouched"
+        );
+        setup.clean().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
+    async fn with_usernames_the_chains_verdict_wins_and_one_name_goes_to_asset_hub() {
+        let setup = Setup::new("named").await;
+        let (first, second) = (setup.first.0, setup.second.0);
+
+        // A writer before this release assigned the duplicate on
+        // `AlreadyRegistered` while the real row was still in flight.
+        sqlx::query("UPDATE username_reservations SET status = 'ASSIGNED' WHERE id = $1")
+            .bind(second)
+            .execute(&setup.pool)
+            .await
+            .expect("the old writer's duplicate");
+
+        // The real row's own name reads as owned by the candidate.
+        setup
+            .record(&setup.first, Outcome::Observed, AttestShape::WithUsername)
+            .await;
+        assert_eq!(
+            state(&setup.pool, first).await,
+            ("ASSIGNED".to_string(), None, Some("PENDING".to_string())),
+            "the row People holds is assigned and its name reserved"
+        );
+        assert_eq!(
+            state(&setup.pool, second).await.2.as_deref(),
+            Some("ABANDONED"),
+            "the duplicate's label never reaches Asset Hub"
+        );
+        setup.clean().await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
+    async fn with_usernames_a_duplicate_already_on_asset_hub_keeps_the_only_name() {
+        let setup = Setup::new("onah").await;
+        let (first, second) = (setup.first.0, setup.second.0);
+        sqlx::query(
+            "UPDATE username_reservations SET status = 'ASSIGNED', dotns_status = 'RESERVED' \
+             WHERE id = $1",
+        )
+        .bind(second)
+        .execute(&setup.pool)
+        .await
+        .expect("the old writer's duplicate, reserved on Asset Hub");
+
+        setup
+            .record(&setup.first, Outcome::Observed, AttestShape::WithUsername)
+            .await;
+        assert_eq!(
+            state(&setup.pool, first).await,
+            ("ASSIGNED".to_string(), None, Some("ABANDONED".to_string())),
+            "assigned, but no second name on Asset Hub"
+        );
+        assert_eq!(
+            state(&setup.pool, second).await.2.as_deref(),
+            Some("RESERVED")
+        );
+        setup.clean().await;
+    }
+
+    /// A writer of the previous release, still running after migration 0016,
+    /// assigns a duplicate without closing its dotNS half: the dotNS lane
+    /// closes it when it claims, and reserves only the first row's name.
+    #[tokio::test]
+    #[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
+    async fn the_dotns_lane_closes_a_duplicate_assigned_after_the_migration() {
+        use super::super::dotns::Dotns;
+
+        let setup = Setup::new("late").await;
+        let (first, second) = (setup.first.0, setup.second.0);
+        sqlx::query("UPDATE username_reservations SET status = 'ASSIGNED' WHERE id = ANY($1)")
+            .bind([first, second])
+            .execute(&setup.pool)
+            .await
+            .expect("both rows assigned, as the old writer left them");
+
+        let claimed: Vec<i64> = Dotns::claim(&setup.pool, 1000)
+            .await
+            .expect("claim")
+            .iter()
+            .map(|r| r.id)
+            .collect();
+        assert!(claimed.contains(&first), "the first row's name is reserved");
+        assert!(!claimed.contains(&second), "the duplicate is not claimed");
+        assert_eq!(
+            state(&setup.pool, first).await.2.as_deref(),
+            Some("PENDING")
+        );
+        assert_eq!(
+            state(&setup.pool, second).await.2.as_deref(),
+            Some("ABANDONED"),
+            "the duplicate's label never reaches Asset Hub"
+        );
+        setup.clean().await;
     }
 }
