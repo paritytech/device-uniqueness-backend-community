@@ -720,19 +720,33 @@ mod tests {
     }
 
     #[test]
-    fn the_vendored_runtime_keeps_the_limits_in_constants() {
+    fn the_vendored_runtime_declares_its_limits_in_a_known_place() {
         let metadata = chain_types::asset_hub::metadata_arc();
-        assert_eq!(
-            LimitsSource::of(&metadata).unwrap(),
-            LimitsSource::Constants
-        );
-
         let pallet = metadata.pallet_by_name(PALLET).unwrap();
-        let constant = pallet.constant_by_name(MAX_CONTRACT_CALL_WEIGHT).unwrap();
-        let weight =
-            RawWeight::decode_as_type(&mut constant.value(), constant.ty(), metadata.types())
+        let (weight, expected) = match LimitsSource::of(&metadata).unwrap() {
+            LimitsSource::Constants => {
+                let constant = pallet.constant_by_name(MAX_CONTRACT_CALL_WEIGHT).unwrap();
+                let weight = RawWeight::decode_as_type(
+                    &mut constant.value(),
+                    constant.ty(),
+                    metadata.types(),
+                )
                 .expect("MaxContractCallWeight decodes as a Weight");
-        assert_eq!(Weight::from(weight), (100_000_000_000, 2 * 1024 * 1024));
+                (weight, (100_000_000_000, 2 * 1024 * 1024))
+            }
+            LimitsSource::Storage => {
+                let constant = pallet.constant_by_name(MAX_LIMITS).unwrap();
+                let weight = RawLimits::decode_as_type(
+                    &mut constant.value(),
+                    constant.ty(),
+                    metadata.types(),
+                )
+                .expect("MaxLimits decodes as GatewayLimits")
+                .contract_call_weight;
+                (weight, (128_000_000_000, 4 * 1024 * 1024))
+            }
+        };
+        assert_eq!(Weight::from(weight), expected);
     }
 
     /// `GatewayLimits` as a runtime with the limits in storage declares it, with

@@ -55,7 +55,7 @@ Twelve crates today (plans may add more independently-deployable service crates)
   switch: `invite-tickets`, `dub` and `apidoc-gen` name it as their own `build =` script, and it
   emits `cfg(dub_network = "…")` plus `cfg(invite_tickets)` (`testnet`, not `polkadot`). Two values,
   because two People runtimes — `testnet` is `next-people-paseo` (paseo-next-v2 and previewnet run it
-  at different versions; the vendored blob is previewnet's 3006000), `polkadot` is `people-polkadot`
+  at different versions; the vendored blob is 3007000, individuality v0.3.7), `polkadot` is `people-polkadot`
   (polkadot-test). Gate
   network-specific code on those cfgs; never read `DUB_NETWORK` at runtime.
 - `chain-client` — reconnecting People Chain connection + the chain-writer signing key (`WriterSigner`); product-agnostic transport shared by the services.
