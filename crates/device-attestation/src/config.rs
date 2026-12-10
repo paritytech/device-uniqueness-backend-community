@@ -71,12 +71,14 @@ pub struct Config {
     /// Android package names accepted in key-attestation / Play Integrity
     /// verdicts. Required (non-empty) when `auth_enabled` is true.
     pub android_package_names: Vec<String>,
-    /// SHA-256 fingerprint of the Play Store signing certificate.
-    /// Required when `auth_enabled` is true.
-    pub android_signing_digest_playstore: Option<[u8; 32]>,
-    /// SHA-256 fingerprint of the website/vanilla-APK signing certificate.
-    /// Required when `auth_enabled` is true.
-    pub android_signing_digest_website: Option<[u8; 32]>,
+    /// SHA-256 fingerprints of the Play App Signing certificates. More than one
+    /// after a signing-key upgrade: devices report the previous key or the new
+    /// one depending on their Android version. Required (non-empty) when
+    /// `auth_enabled` is true.
+    pub android_signing_digests_playstore: Vec<[u8; 32]>,
+    /// SHA-256 fingerprints of the website/vanilla-APK signing certificates.
+    /// Required (non-empty) when `auth_enabled` is true.
+    pub android_signing_digests_website: Vec<[u8; 32]>,
     /// URL of Google's Android attestation revocation list.
     pub android_crl_url: String,
     /// Cache TTL for the attestation revocation list.
@@ -168,10 +170,10 @@ impl Config {
         let apple_app_attest_app_ids = env_list("APPLE_APP_ATTEST_APP_IDS");
         let ios_package_names = env_list("IOS_PACKAGE_NAMES");
         let android_package_names = env_list("ANDROID_PACKAGE_NAMES");
-        let android_signing_digest_playstore =
-            parse_signing_digest("ANDROID_SIGNING_DIGEST_PLAYSTORE")?;
-        let android_signing_digest_website =
-            parse_signing_digest("ANDROID_SIGNING_DIGEST_WEBSITE")?;
+        let android_signing_digests_playstore =
+            parse_signing_digests("ANDROID_SIGNING_DIGEST_PLAYSTORE")?;
+        let android_signing_digests_website =
+            parse_signing_digests("ANDROID_SIGNING_DIGEST_WEBSITE")?;
         let play_integrity_decryption_key = parse_play_integrity_decryption_key()?;
         let play_integrity_verification_key = parse_play_integrity_verification_key()?;
         // The self-managed keys only work as a pair; exactly one set is a
@@ -197,10 +199,10 @@ impl Config {
         if auth_enabled && android_package_names.is_empty() {
             return Err(ConfigError::Missing("ANDROID_PACKAGE_NAMES"));
         }
-        if auth_enabled && android_signing_digest_playstore.is_none() {
+        if auth_enabled && android_signing_digests_playstore.is_empty() {
             return Err(ConfigError::Missing("ANDROID_SIGNING_DIGEST_PLAYSTORE"));
         }
-        if auth_enabled && android_signing_digest_website.is_none() {
+        if auth_enabled && android_signing_digests_website.is_empty() {
             return Err(ConfigError::Missing("ANDROID_SIGNING_DIGEST_WEBSITE"));
         }
 
@@ -249,8 +251,8 @@ impl Config {
             apple_app_attest_app_ids,
             ios_package_names,
             android_package_names,
-            android_signing_digest_playstore,
-            android_signing_digest_website,
+            android_signing_digests_playstore,
+            android_signing_digests_website,
             android_crl_url: std::env::var("ANDROID_ATTESTATION_CRL_URL").unwrap_or_else(|_| {
                 "https://android.googleapis.com/attestation/status".to_string()
             }),
@@ -299,8 +301,8 @@ impl Config {
             apple_app_attest_app_ids: Vec::new(),
             ios_package_names: Vec::new(),
             android_package_names: Vec::new(),
-            android_signing_digest_playstore: None,
-            android_signing_digest_website: None,
+            android_signing_digests_playstore: Vec::new(),
+            android_signing_digests_website: Vec::new(),
             android_crl_url: "https://android.googleapis.com/attestation/status".to_string(),
             android_crl_cache_ttl: Duration::from_secs(3_600),
             android_crl_max_stale: Duration::from_secs(3_600),
@@ -393,33 +395,46 @@ fn parse_attester_account(raw: &str) -> Result<[u8; 32], ConfigError> {
     Ok(account.0)
 }
 
-/// Parse an optional Android signing-certificate SHA-256 fingerprint env var.
+/// Parse an Android signing-certificate SHA-256 fingerprint list env var.
 ///
-/// Accepts the colon-separated uppercase form published in Play Console
-/// (`5A:A3:…`) as well as bare hex; normalises to 32 raw bytes.
-fn parse_signing_digest(key: &'static str) -> Result<Option<[u8; 32]>, ConfigError> {
+/// A comma-separated list; each entry is the colon-separated uppercase form
+/// published in Play Console (`5A:A3:…`) or bare hex, normalised to 32 raw
+/// bytes. Unset or blank means "not configured" (an empty list).
+fn parse_signing_digests(key: &'static str) -> Result<Vec<[u8; 32]>, ConfigError> {
     let Ok(raw) = std::env::var(key) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    decode_signing_digest(key, &raw)
+    decode_signing_digests(key, &raw)
 }
 
-/// Decode a signing-certificate fingerprint: colon-separated or bare hex, any
-/// case; blank means "not configured".
-fn decode_signing_digest(key: &'static str, raw: &str) -> Result<Option<[u8; 32]>, ConfigError> {
+/// Decode a comma-separated fingerprint list. A blank value is an empty list;
+/// a blank entry inside a non-blank value is a typo, not "nothing", so it is
+/// refused like a malformed one.
+fn decode_signing_digests(key: &'static str, raw: &str) -> Result<Vec<[u8; 32]>, ConfigError> {
+    if raw.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    raw.split(',')
+        .enumerate()
+        .map(|(index, entry)| {
+            decode_signing_digest(entry).map_err(|reason| ConfigError::Invalid {
+                key,
+                reason: format!("entry {}: {reason}", index + 1),
+            })
+        })
+        .collect()
+}
+
+/// Decode one fingerprint: colon-separated or bare hex, any case.
+fn decode_signing_digest(raw: &str) -> Result<[u8; 32], String> {
     let normalized = raw.trim().to_ascii_lowercase().replace(':', "");
     if normalized.is_empty() {
-        return Ok(None);
+        return Err("empty entry".to_string());
     }
-    let bytes = hex::decode(&normalized).map_err(|e| ConfigError::Invalid {
-        key,
-        reason: format!("expected hex: {e}"),
-    })?;
-    let digest: [u8; 32] = bytes.try_into().map_err(|_| ConfigError::Invalid {
-        key,
-        reason: "expected a 32-byte SHA-256 fingerprint".to_string(),
-    })?;
-    Ok(Some(digest))
+    let bytes = hex::decode(&normalized).map_err(|e| format!("expected hex: {e}"))?;
+    bytes
+        .try_into()
+        .map_err(|_| "expected a 32-byte SHA-256 fingerprint".to_string())
 }
 
 /// Parse the optional base64 AES-256 `PLAY_INTEGRITY_DECRYPTION_KEY`.
@@ -720,7 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn signing_digest_accepts_play_console_and_bare_hex_forms() {
+    fn signing_digests_accept_play_console_and_bare_hex_forms() {
         const KEY: &str = "ANDROID_SIGNING_DIGEST_PLAYSTORE";
         let digest = [0x5Au8; 32];
         let colons = digest
@@ -728,17 +743,49 @@ mod tests {
             .map(|b| format!("{b:02X}"))
             .collect::<Vec<_>>()
             .join(":");
-        assert_eq!(decode_signing_digest(KEY, &colons).unwrap(), Some(digest));
+        assert_eq!(decode_signing_digests(KEY, &colons).unwrap(), vec![digest]);
         assert_eq!(
-            decode_signing_digest(KEY, &hex::encode(digest)).unwrap(),
-            Some(digest)
+            decode_signing_digests(KEY, &hex::encode(digest)).unwrap(),
+            vec![digest]
         );
-        assert_eq!(decode_signing_digest(KEY, "   ").unwrap(), None);
+        assert!(decode_signing_digests(KEY, "   ").unwrap().is_empty());
 
-        let err = decode_signing_digest(KEY, "not hex").unwrap_err();
+        let err = decode_signing_digests(KEY, "not hex").unwrap_err();
         assert!(err.to_string().contains(KEY), "{err}");
-        let err = decode_signing_digest(KEY, &hex::encode([1u8; 20])).unwrap_err();
+        let err = decode_signing_digests(KEY, &hex::encode([1u8; 20])).unwrap_err();
         assert!(err.to_string().contains("32-byte SHA-256"), "{err}");
+    }
+
+    #[test]
+    fn signing_digests_accept_a_comma_separated_list() {
+        const KEY: &str = "ANDROID_SIGNING_DIGEST_PLAYSTORE";
+        let previous = [0x11u8; 32];
+        let current = [0x22u8; 32];
+        let colons = current
+            .iter()
+            .map(|b| format!("{b:02X}"))
+            .collect::<Vec<_>>()
+            .join(":");
+        let raw = format!(" {} , {colons} ", hex::encode(previous));
+        assert_eq!(
+            decode_signing_digests(KEY, &raw).unwrap(),
+            vec![previous, current]
+        );
+
+        for raw in [
+            format!("{},", hex::encode(previous)),
+            format!(",{}", hex::encode(previous)),
+            format!("{},,{colons}", hex::encode(previous)),
+            format!("{}, ,{colons}", hex::encode(previous)),
+        ] {
+            let err = decode_signing_digests(KEY, &raw).unwrap_err();
+            assert!(err.to_string().contains("empty entry"), "{raw}: {err}");
+            assert!(err.to_string().contains(KEY), "{raw}: {err}");
+        }
+
+        let err =
+            decode_signing_digests(KEY, &format!("{},not hex", hex::encode(previous))).unwrap_err();
+        assert!(err.to_string().contains("entry 2: expected hex"), "{err}");
     }
 
     #[test]
@@ -938,8 +985,24 @@ mod tests {
             config.android_package_names,
             vec!["com.example.app", "com.example.beta"]
         );
-        assert_eq!(config.android_signing_digest_playstore, Some([0xAA; 32]));
-        assert_eq!(config.android_signing_digest_website, Some([0xBB; 32]));
+        assert_eq!(config.android_signing_digests_playstore, vec![[0xAA; 32]]);
+        assert_eq!(config.android_signing_digests_website, vec![[0xBB; 32]]);
+
+        std::env::set_var(
+            "ANDROID_SIGNING_DIGEST_PLAYSTORE",
+            format!("{},{}", "AA".repeat(32), "CC".repeat(32)),
+        );
+        let config = Config::from_env().expect("two Play digests");
+        assert_eq!(
+            config.android_signing_digests_playstore,
+            vec![[0xAA; 32], [0xCC; 32]]
+        );
+        std::env::set_var(
+            "ANDROID_SIGNING_DIGEST_PLAYSTORE",
+            format!("{},", "AA".repeat(32)),
+        );
+        let err = Config::from_env().expect_err("trailing comma");
+        assert!(err.to_string().contains("empty entry"), "{err}");
 
         clear();
     }

@@ -18,6 +18,9 @@ pub enum AppError {
     /// No `available` ticket in the pool at the pre-check (422).
     #[error("pool exhausted")]
     PoolExhausted,
+    /// The request names a DIM the runtime no longer has invitations for (410).
+    #[error("dim retired")]
+    DimRetired,
     /// The pre-check saw tickets but the claim transaction found none (409).
     #[error("ticket race lost")]
     TicketRaceLost,
@@ -39,6 +42,11 @@ impl IntoResponse for AppError {
                 Json(json!({ "error": "Pool exhausted" })),
             )
                 .into_response(),
+            AppError::DimRetired => (
+                StatusCode::GONE,
+                Json(json!({ "error": DIM_RETIRED_MESSAGE })),
+            )
+                .into_response(),
             AppError::TicketRaceLost => (
                 StatusCode::CONFLICT,
                 Json(json!({ "error": "Ticket race lost" })),
@@ -48,6 +56,11 @@ impl IntoResponse for AppError {
         }
     }
 }
+
+/// The 410 body. The runtime has no Game invite path; joining a game takes
+/// devicehood or personhood.
+pub const DIM_RETIRED_MESSAGE: &str =
+    "Game invitation tickets are retired. Joining a game requires devicehood or personhood.";
 
 pub type AppResult<T> = Result<T, AppError>;
 

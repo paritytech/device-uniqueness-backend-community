@@ -381,7 +381,7 @@ impl MaintainerConfig {
             .map_err(|e| anyhow::anyhow!("INVITER_ADDRESS is not valid SS58: {e}"))?;
         let signer_secret = required_env("INVITER_SIGNER_SURI")?;
 
-        let dims_raw = std::env::var("POOL_DIMS").unwrap_or_else(|_| "Game,ProofOfInk".to_string());
+        let dims_raw = std::env::var("POOL_DIMS").unwrap_or_else(|_| "ProofOfInk".to_string());
         let dims = parse_pool_dims(&dims_raw)?;
 
         let interval_secs = env_bounded_u64("POOL_INTERVAL_SECS", 6, 1, 86_400)?;
@@ -471,6 +471,10 @@ pub async fn run(config: MaintainerConfig) -> anyhow::Result<()> {
 
 /// Parse the `POOL_DIMS` value: comma-separated DIM names, whitespace-tolerant,
 /// empty entries skipped. Errors on an unknown DIM or when nothing remains.
+///
+/// The retired `Game` DIM was the default and is in deployed environments, so
+/// it is skipped with a deprecation warning rather than refused; an
+/// environment naming only `Game` still fails, as nothing would remain.
 fn parse_pool_dims(raw: &str) -> anyhow::Result<Vec<Dim>> {
     use std::str::FromStr as _;
 
@@ -478,9 +482,20 @@ fn parse_pool_dims(raw: &str) -> anyhow::Result<Vec<Dim>> {
         .split(',')
         .map(str::trim)
         .filter(|part| !part.is_empty())
+        .filter(|part| {
+            let retired = *part == tickets::RETIRED_GAME;
+            if retired {
+                tracing::warn!(
+                    dim = part,
+                    "POOL_DIMS names the retired Game DIM: the runtime no longer has Game \
+                     invitations, so it is skipped. Remove it from POOL_DIMS"
+                );
+            }
+            !retired
+        })
         .map(|part| {
             Dim::from_str(part)
-                .map_err(|()| anyhow::anyhow!("POOL_DIMS entries must be Game|ProofOfInk"))
+                .map_err(|()| anyhow::anyhow!("POOL_DIMS entries must be ProofOfInk"))
         })
         .collect::<anyhow::Result<_>>()?;
     if dims.is_empty() {
@@ -565,27 +580,38 @@ mod tests {
     }
 
     #[test]
-    fn parse_pool_dims_accepts_single_and_multi() {
+    fn parse_pool_dims_accepts_proof_of_ink() {
         assert_eq!(
-            parse_pool_dims("Game").expect("single dim"),
-            vec![Dim::Game]
-        );
-        assert_eq!(
-            parse_pool_dims("Game,ProofOfInk").expect("both dims"),
-            vec![Dim::Game, Dim::ProofOfInk]
+            parse_pool_dims("ProofOfInk").expect("single dim"),
+            vec![Dim::ProofOfInk]
         );
     }
 
     #[test]
     fn parse_pool_dims_tolerates_whitespace_and_empty_entries() {
         assert_eq!(
-            parse_pool_dims(" Game , ProofOfInk ").expect("trimmed"),
-            vec![Dim::Game, Dim::ProofOfInk]
+            parse_pool_dims(" ProofOfInk ,,").expect("trimmed"),
+            vec![Dim::ProofOfInk]
+        );
+    }
+
+    #[test]
+    fn parse_pool_dims_skips_the_retired_game_dim() {
+        // The old default, still set in deployed environments.
+        assert_eq!(
+            parse_pool_dims("Game,ProofOfInk").expect("game skipped"),
+            vec![Dim::ProofOfInk]
         );
         assert_eq!(
-            parse_pool_dims("Game,,ProofOfInk,").expect("empty entries skipped"),
-            vec![Dim::Game, Dim::ProofOfInk]
+            parse_pool_dims(" Game , ProofOfInk ").expect("game skipped"),
+            vec![Dim::ProofOfInk]
         );
+    }
+
+    #[test]
+    fn parse_pool_dims_game_alone_leaves_nothing() {
+        let err = parse_pool_dims("Game").expect_err("nothing remains");
+        assert!(err.to_string().contains("POOL_DIMS"), "got: {err}");
     }
 
     #[test]
@@ -598,7 +624,7 @@ mod tests {
 
     #[test]
     fn parse_pool_dims_unknown_dim_is_an_error() {
-        let err = parse_pool_dims("Game,Bogus").expect_err("unknown dim");
+        let err = parse_pool_dims("ProofOfInk,Bogus").expect_err("unknown dim");
         assert!(err.to_string().contains("POOL_DIMS"), "got: {err}");
     }
 
@@ -610,7 +636,7 @@ mod tests {
             network: crate::tickets::Network::Paseo,
             inviter_address: "5GrwvaEF5zXb26Fz9rcQpDWS57CtERHpNehXCPcNoHGKutQY".to_string(),
             signer_secret: "s3cret-inviter-suri".to_string(),
-            dims: vec![Dim::Game],
+            dims: vec![Dim::ProofOfInk],
             tuning: super::PoolTuning::default(),
         };
         let dump = format!("{config:?}");

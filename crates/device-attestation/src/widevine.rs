@@ -182,22 +182,23 @@ pub fn verify(
         hasher.finalize().into()
     };
 
-    let (Some(playstore_digest), Some(website_digest)) = (
-        params.config.android_signing_digest_playstore.as_ref(),
-        params.config.android_signing_digest_website.as_ref(),
-    ) else {
+    let (playstore_digests, website_digests) = (
+        params.config.android_signing_digests_playstore.as_slice(),
+        params.config.android_signing_digests_website.as_slice(),
+    );
+    if playstore_digests.is_empty() || website_digests.is_empty() {
         return Err(EvidenceError::Invalid(
             "android signing digests are not configured".to_string(),
         ));
-    };
+    }
     let chain_params = key_attest::verify::VerifyParams {
         // The leaf's attestationChallenge must equal the recomputed evidence
         // hash — the TEE-signed certificate is what binds the challenge,
         // account, and deviceId to this claim.
         challenge: &expected_challenge,
         package_names: &params.config.android_package_names,
-        playstore_digest,
-        website_digest,
+        playstore_digests,
+        website_digests,
         trusted_roots_der: &key_attest::verify::google_roots_der(),
         trusted_verified_boot_keys: key_attest::verify::GRAPHENEOS_VERIFIED_BOOT_KEYS,
         revoked_serials: params.revoked_serials,

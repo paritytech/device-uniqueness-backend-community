@@ -60,8 +60,8 @@ create now. See "How the workspace grows" below.
 | `device-attestation` | Device **attestation** + auth handshake + **sole JWT issuer** + username **write** path + **eligibility/queue** + reservation **outbox**. | `device-attestation-api` (N replicas) + `device-attestation-chain-writer` (single-instance outbox→chain worker) + `registration-queue` (single-instance queue advancer; with `QUEUE_ENABLED` on its promotion is the only queue exit — down, claims park as `QUEUED` behind the free lane's throttle and the writer raises the stranded-queue warning) |
 | `username-indexer` | Username **indexer + public reads** of Asset Hub's `DotnsGateway::AccountNames` (finalized state, plus the unfinalized window indexed speculatively on top of it): prefix search (`GET /api/v1/usernames/search`, paginated, per-IP rate limited) plus the optional proof-of-compute gate and its `POST /api/v1/poc/issue` puzzle issuance. The single-username lookup (`GET /api/v1/usernames/{username}`) is retired in favour of `search` and serves the JSON 404, like the removed list endpoint. Read-only projection; can be down without affecting registration. | `username-indexer` (+ own Postgres) |
 | `notifications` | Thin `/api/v1/notify` relay. Verify-only Ed25519 JWT, stateless, DB-free, per-subject rate limited. No `depends_on`. iOS APNs (token auth, HTTP/2) + Android FCM (v1, OAuth2) providers, each optional. `APNS_ENVIRONMENT` picks the APNs host tried first; a `BadDeviceToken` rejection is retried once against the sibling host, so one relay serves both production and sandbox device tokens. | `notify-relay` |
-| `turn` | Stateless TURN credential issuer over a selectable provider (`TURN_PROVIDER`), which is the one axis on which this service's behaviour genuinely differs. **`cloudflare`** (default): Cloudflare Realtime TURN mints both halves and returns the ICE server list with them, so there is no shared secret and nothing computed locally; one credential is fetched per request, the last good response is cached and served if Cloudflare is unreachable, after three consecutive failures the client serves that cache directly for 30s rather than making every caller wait out a timeout, and with nothing cached issuance is a 503. The cache covers *transient* failure only: a 4xx that is not 408 or 429 is Cloudflare saying this request will never succeed as configured — a revoked, wrong or mis-scoped token — so it is a 503 on the first request rather than a stale credential served to everyone at `warn` until the cache runs out and the breaker stops making the calls that would surface it. A cached credential is served only while a floor of its life remains, and that floor is derived from `TURN_TTL_SECS` (a minute, but never more than a quarter of the TTL) so a short TTL narrows the window rather than silently emptying the cache. **`coturn`**: a relay the operator runs in `--use-auth-secret` mode, where this service computes the credential itself (username = expiry:id, password = HMAC over the username under the relay-shared secret) and echoes the configured `ICE_SERVERS`, which is required on this provider and must name at least one relay — nothing upstream supplies it here, so an empty list would mint credentials with nothing to use them against; it reaches no network, so it cannot be unavailable and never returns that 503. Only the selected provider's configuration is read, so a deployment holds one provider's secret and not the other's, and a `TURN_SECRET` present while the provider is `cloudflare` is refused at boot rather than ignored — an existing relay deployment cannot silently land on the wrong provider. Two authorization paths: JWT-gated `POST /api/v1/turn/issue`, and — behind `TURN_PROOF_ENABLED` — proof-authorized `POST /api/v1/turn/issue-with-proof`, where a device proven under devicehood or a person redeems a ring-VRF membership proof instead of presenting a JWT. Redemption is a single request with no challenge round trip: the client supplies a timestamp, the server derives the proved message itself as `blake2b256(label ‖ timestamp)` and accepts it only inside a bounded clock skew, so nothing about the request is minted or stored. There is deliberately no client-chosen nonce and no genesis in the digest: the product builds this message and only needs a clock; chain identity is the ring root the server verifies against. Ring-VRF proofs are deterministic, so a person's proof for one second is one fixed value. The request repeats the collection id from TrUAPI's `ringLocation`; the server accepts only the canonical `pop:polkadot.network/people-lite` and `pop:polkadot.network/people` ids, selects that collection's independently refreshed root cache, and never falls through to the other. Required `ringIndex` and `ringRevision` name the single server-held root verification runs against, so every request costs at most one ring verification and a pair the server no longer holds is refused before admission. Proof bytes are the host's raw ring-VRF signature, with no SCALE length prefix. Each request names the `productId` it proves for, and the server verifies under the context it derives itself for that product (`blake2b256("product/" ‖ productId ‖ "/" ‖ indexBytes(suffix))`, the derivation the hosts use); an unlisted product is refused before verification. One context per product rather than one shared context is what keeps hosts from prompting the user — they prompt only when the proof context is not the calling product's own — at the cost of a per-person budget that is also per product. Requests never read the chain, verification concurrency defaults to available CPUs minus one (floor one), up to 64 saturated requests wait 50ms before returning 503, and a dead RPC never blocks boot or `/turn/issue`. The contextual alias recovered from a proof remains private under both providers, by different means. On `cloudflare` it ends at the throttle: it is an in-memory rate-limit key and nothing else, because Cloudflare mints the username and no part of the response is derived from the prover. On `coturn` there is no external minter, so the alias is additionally an input to a domain-separated, `TURN_SECRET`-keyed HMAC yielding one opaque 16-byte credential id per person and product — recoverable by nobody without the secret, and 16 bytes rather than the JWT route's 8 random ones so the two routes' credentials are indistinguishable by shape. Neither provider puts the alias itself in a response, a log, or a metric. The response reports the life remaining on the credential: the configured `TURN_TTL_SECS` on `coturn`, which mints to order, and on `cloudflare` the TTL Cloudflare granted except when a cached credential is served during an outage, when it is whatever that one has left. Serving cache is the one window in which callers share a username; it is logged at `warn` on every request for that reason. Both routes admit against their rate limit before issuing, and hand the slot back if issuance then fails upstream: an outage is not the caller's doing, and on the proof route the budget is per person and per product while a ring-VRF proof for a given second is one fixed value, so charging a 503 to it would lock a person out of a route that gave them nothing. `/turn/issue-with-proof` is the browser-callable route: `OPTIONS` answers the preflight (echoing the requested headers) and every response the route produces carries `access-control-allow-origin: *`. It is not origin-authorized — the proof is the authorization — so the wildcard gives a browser only what a non-browser client already had. `/turn/issue` carries no CORS headers; it is a JWT route called by the apps. No DB; N replicas need no coordination for credentials (rate limits, credential caches and root caches remain per replica, so on `cloudflare` each fetches its own credentials and rides out an outage independently, and on `coturn` each computes from the same shared secret). Each environment runs its own process because one process pins exactly one People Chain RPC and genesis for its root cache. | `turn-api` |
-| `invite-tickets` | JWT-gated `POST /api/v1/invitation-ticket/claim` — synchronous invitation-credential claims from a pre-staged, on-chain-registered sr25519 keypair pool (its own Postgres). This is the route the shipping apps call for Game / ProofOfInk DIM claims. | `invite-tickets-api` (N replicas, DB-only, no signing secret) + `invite-tickets-pool` (single-instance keypair generator + on-chain registrar) |
+| `turn` | Stateless TURN credential issuer over a selectable provider (`TURN_PROVIDER`), which is the one axis on which this service's behaviour genuinely differs. **`cloudflare`** (default): Cloudflare Realtime TURN mints both halves and returns the ICE server list with them, so there is no shared secret and nothing computed locally; one credential is fetched per request, the last good response is cached and served if Cloudflare is unreachable, after three consecutive failures the client serves that cache directly for 30s rather than making every caller wait out a timeout, and with nothing cached issuance is a 503. The cache covers *transient* failure only: a 4xx that is not 408 or 429 is Cloudflare saying this request will never succeed as configured — a revoked, wrong or mis-scoped token — so it is a 503 on the first request rather than a stale credential served to everyone at `warn` until the cache runs out and the breaker stops making the calls that would surface it. A cached credential is served only while a floor of its life remains, and that floor is derived from `TURN_TTL_SECS` (a minute, but never more than a quarter of the TTL) so a short TTL narrows the window rather than silently emptying the cache. **`coturn`**: a relay the operator runs in `--use-auth-secret` mode, where this service computes the credential itself (username = expiry:id, password = HMAC over the username under the relay-shared secret) and echoes the configured `ICE_SERVERS`, which is required on this provider and must name at least one relay — nothing upstream supplies it here, so an empty list would mint credentials with nothing to use them against; it reaches no network, so it cannot be unavailable and never returns that 503. Only the selected provider's configuration is read, so a deployment holds one provider's secret and not the other's, and a `TURN_SECRET` present while the provider is `cloudflare` is refused at boot rather than ignored — an existing relay deployment cannot silently land on the wrong provider. Two authorization paths: JWT-gated `POST /api/v1/turn/issue`, and — behind `TURN_PROOF_ENABLED` — proof-authorized `POST /api/v1/turn/issue-with-proof`, where a device proven under devicehood or a person redeems a ring-VRF membership proof instead of presenting a JWT. Redemption is a single request with no challenge round trip: the client supplies a timestamp, the server derives the proved message itself as `blake2b256(label ‖ timestamp)` and accepts it only inside a bounded clock skew, so nothing about the request is minted or stored. There is deliberately no client-chosen nonce and no genesis in the digest: the product builds this message and only needs a clock; chain identity is the ring root the server verifies against. Ring-VRF proofs are deterministic, so a person's proof for one second is one fixed value. The request repeats the collection id from TrUAPI's `ringLocation`; the server accepts only the canonical `pop:polkadot.network/people-lite` and `pop:polkadot.network/people` ids, selects that collection's independently refreshed root cache, and never falls through to the other. Required `ringIndex` and `ringRevision` name the single server-held root verification runs against, so every request costs at most one ring verification and a pair the server no longer holds is refused before admission. Proof bytes are the host's raw ring-VRF signature, with no SCALE length prefix. Each request names the `productId` it proves for, and the server verifies under the context it derives itself for that product (`blake2b256("product/" ‖ productId ‖ "/" ‖ indexBytes(suffix))`, the derivation the hosts use); an unlisted product is refused before verification. One context per product rather than one shared context is what keeps hosts from prompting the user — they prompt only when the proof context is not the calling product's own — at the cost of a per-person budget that is also per product. Requests never read the chain, verification concurrency defaults to available CPUs minus one (floor one), and a request that finds every slot busy queues for one — up to `TURN_PROOF_MAX_WAITERS` of them, each for at most `TURN_PROOF_MAX_WAIT_MS` (1024 and 3 s by default, under the clients' 5 s fetch timeout) — before returning 503, so a burst of players refreshing together is absorbed by the queue rather than turned into retries, and a dead RPC never blocks boot or `/turn/issue`. The contextual alias recovered from a proof remains private under both providers, by different means. On `cloudflare` it ends at the throttle: it is an in-memory rate-limit key and nothing else, because Cloudflare mints the username and no part of the response is derived from the prover. On `coturn` there is no external minter, so the alias is additionally an input to a domain-separated, `TURN_SECRET`-keyed HMAC yielding one opaque 16-byte credential id per person and product — recoverable by nobody without the secret, and 16 bytes rather than the JWT route's 8 random ones so the two routes' credentials are indistinguishable by shape. Neither provider puts the alias itself in a response, a log, or a metric. The response reports the life remaining on the credential: the configured `TURN_TTL_SECS` on `coturn`, which mints to order, and on `cloudflare` the TTL Cloudflare granted except when a cached credential is served during an outage, when it is whatever that one has left. Serving cache is the one window in which callers share a username; it is logged at `warn` on every request for that reason. Both routes admit against their rate limit before issuing, and hand the slot back if issuance then fails upstream: an outage is not the caller's doing, and on the proof route the budget is per person and per product while a ring-VRF proof for a given second is one fixed value, so charging a 503 to it would lock a person out of a route that gave them nothing. `/turn/issue-with-proof` is the browser-callable route: `OPTIONS` answers the preflight (echoing the requested headers) and every response the route produces carries `access-control-allow-origin: *`. It is not origin-authorized — the proof is the authorization — so the wildcard gives a browser only what a non-browser client already had. `/turn/issue` carries no CORS headers; it is a JWT route called by the apps. No DB; N replicas need no coordination for credentials (rate limits, credential caches and root caches remain per replica, so on `cloudflare` each fetches its own credentials and rides out an outage independently, and on `coturn` each computes from the same shared secret). Each environment runs its own process because one process pins exactly one People Chain RPC and genesis for its root cache. | `turn-api` |
+| `invite-tickets` | JWT-gated `POST /api/v1/invitation-ticket/claim` — synchronous invitation-credential claims from a pre-staged, on-chain-registered sr25519 keypair pool (its own Postgres). This is the route the shipping apps call for ProofOfInk DIM claims. | `invite-tickets-api` (N replicas, DB-only, no signing secret) + `invite-tickets-pool` (single-instance keypair generator + on-chain registrar) |
 | `gateway` (edge) | Public-URL routing via **Caddy**, one site block per environment. The route table is the committed `gateway/Caddyfile`: the `(routes)` snippet is imported once per environment with that environment's upstreams — username GET reads + `/api/v1/poc*` → its `username-indexer`, invitation tickets → its `invite-tickets-api`, TURN → its chain-pinned `turn-api`, notify → the shared `notify-relay`, everything else (attestation-owned writes/availability/root preflight, JWKS, health) → its `device-attestation-api`. Upstreams are container aliases suffixed with `ENV_ID` (`device-attestation-api-paseo-next-v2`), resolved over the shared external `dub-edge` network; an environment that does not run a service points that route at its own `device-attestation-api` so it 404s. Only notify is shared and verifies every environment's tokens from a merged JWKS. This is the **only** container publishing host ports (80/443, plus 443/udp); holds no secrets (both enforced by the compose boundary script). | `caddy` in its own compose project (`-p edge`) |
 
 
@@ -96,9 +96,10 @@ The vocabulary above is **not** "make 11 folders." Folders appear incrementally:
 - **chain-writer** → worker (`device-attestation-chain-writer`) *inside* the `device-attestation` boundary.
 - **notifications / turn / invites** → independent thin services, each outside the device-attestation
   boundary.
-- **DIM tickets (game/personhood)** → game/personhood **claims** go through
+- **DIM tickets (Proof-of-Ink)** → DIM ticket **claims** go through
   `/api/v1/invitation-ticket/claim`, which is the `invite-tickets` service. There is deliberately no
-  separate request/status pair: the claim is synchronous.
+  separate request/status pair: the claim is synchronous. There are no Game tickets: the runtime
+  has no Game invitations, so joining a game takes devicehood or personhood and a `Game` claim answers `410 Gone`.
 - **gateway** → Caddy path routing (infra).
 
 ### Guardrails — do NOT create these as separate crates/services
@@ -221,13 +222,57 @@ Operational invariants an agent must respect when touching the code.
   People Chain calls (`PeopleLite.attest` / `Resources.register_lite_person`), advancing
   `RESERVED → SUBMITTING → ASSIGNED | RETRY_AFTER | FAILED_TERMINAL`. The DB row is source of truth;
   chain is reconciled to it. No service reads another service's tables.
+- **An account holds one device name, and a claim for an account that has one is answered with
+  it.** People registers a candidate once, so a second claim for the same `candidateAccountId`
+  could only fail on chain. Once the signatures verify, and before the digit and reservation checks,
+  intake looks for the candidate's live claim: a row in any status but `FAILED_TERMINAL`, whichever
+  JWT subject made it. An `ASSIGNED` one whose name is on Asset Hub or can still get there comes
+  first, then any other `ASSIGNED` one, then an open one. Found, the request gets `202` with that claim's
+  username (with `registrationOutcome: "QUEUED"` and its standing while it is queued), and stores
+  nothing new. With none in the outbox, a lite label in Asset Hub's `DotnsGateway::AccountNames`
+  for the candidate is answered the same way. The check runs again at insert, under a per-candidate
+  advisory lock taken after the per-subject one, so concurrent copies of one claim store one row.
+  And a claim that any later check refuses is answered with the account's claim if it holds one by
+  then: a first copy still being stored when the re-send was checked takes the digits, the reserved
+  name, the device's free slot and the evidence challenge, and would otherwise turn the re-send
+  away. This is what makes a re-sent claim safe: an
+  HTTP client that retries after a lost response asks for the first claim's digits, which that
+  claim now holds; answered with a `409`, an app reads "taken" and claims the next digit. The
+  candidate is matched by its account, not its spelling: SS58 spells one account differently under
+  each network prefix and intake accepts any, so the lookup, the lock and the index use
+  `candidate_key`, the account's 32 bytes as hex, which the database derives from
+  `candidate_account_id` (`ss58_account_key`).
+  An `ASSIGNED` claim whose dotNS half died (`FAILED_TERMINAL`, `EXPIRED`, `ABANDONED`) still
+  answers for the account, because its People registration is permanent; what is missing is its
+  name on Asset Hub, and a second claim could only reserve a different one. So a request for the
+  same base, identifier key and reserved name that carries a newer `dotns` signature re-opens that
+  row's dotNS half (`PENDING`, attempts reset) instead, unless another `ASSIGNED` row for the
+  account holds a live dotNS half. Either way it is answered with the name.
+  The writer enforces the same rule. `PeopleLite::AlreadyRegistered` says the candidate is
+  registered, not that this row is, so it assigns a row on it only when the chain shows the row's own
+  name owned by the candidate, fails it otherwise, and re-queues it without spending an attempt
+  when the owner read fails: a row that did land, failed, would leave its candidate registered with
+  no device name for good. On a runtime that keeps usernames, every "already landed" read is keyed
+  by the row's own name, so a row it shows as landed is the account's registration and is assigned
+  even if a writer before this rule left another row for the candidate `ASSIGNED`. On a runtime
+  without usernames the read can only see that the candidate is registered, so there the writer
+  never assigns a People row while another row for the same candidate is `ASSIGNED`. A failed
+  duplicate's dotNS half is `ABANDONED`, so its label never reaches Asset Hub: `reserve_name`
+  refuses a second label for an account only from the gateway runtime that added
+  `AccountAlreadyHasDeviceName`. When a row is assigned while another is `ASSIGNED` for the same
+  account, only one dotNS half stays open: the other row's, if its name is already `RESERVED` or
+  `SUBMITTING` (a name on Asset Hub cannot be taken back), otherwise the assigned row's own. The
+  dotNS lane applies the same rule before every claim, whoever assigned the rows: an open half
+  whose account has another `ASSIGNED` row that is reserved, in flight, or open and stored first is
+  `ABANDONED` instead of submitted, so a duplicate a writer before this rule assigns during a
+  rolling deploy still never reaches `reserve_name`.
 - **A claim's optional full-name reservation is checked before it is accepted, because it cannot be
   dropped afterwards.** `dotns.reservedUsername` is relayed into `attest`'s `reserved_username` — the
   bare, undiscriminated *personhood* name. It is **its own name**: `attest` takes it as a separate
-  argument from the lite username, and nothing requires it to be that username's base, so the
+  argument from the device name, and nothing requires it to be that username's base, so the
   preflight reads the reservation state of the reserved name — not of the base being claimed under —
   and only skips the extra read when the two are equal. The runtime validates that leg **before** it
-  writes the lite username, so a name already owned (`Resources::UsernameReservationTaken`), a
+  writes the device name, so a name already owned (`Resources::UsernameReservationTaken`), a
   reservation queue at `Resources::MaxReservationQueueLength` (`QueueFull`), or an account that
   already reserved (`AlreadyHasReservation`) costs the caller the **whole** registration, not just
   the reservation.
@@ -471,8 +516,8 @@ Operational invariants an agent must respect when touching the code.
 - **The gateway lane's freshness bounds come from the chain, not from config, and can change at
   runtime.** `reserve_name` enforces a validity window and a future-skew bound against the client's
   `signedAt`: the `DotnsGateway::Limits` storage value, which governance changes with `set_limits`
-  within the runtime's `MinLimits`/`MaxLimits`, or on a runtime from before individuality-community#253
-  the `MaxValiditySeconds`/`MaxFutureSkewSeconds` constants. The writer picks the source from what the
+  within the runtime's `MinLimits`/`MaxLimits`, or on a runtime that still keeps them as
+  constants the `MaxValiditySeconds`/`MaxFutureSkewSeconds` constants. The writer picks the source from what the
   metadata declares, reads it on every pass, and enforces **both** bounds before spending an extrinsic — device-attestation-api's
   `DOTNS_MAX_FUTURE_SKEW_SECS` is a separate value on a separate process and cannot be the only
   guard. The backend **cannot re-sign**; only the client holds the candidate key. An aged-out row
@@ -542,7 +587,7 @@ Operational invariants an agent must respect when touching the code.
   or `polkadot`) is read by
   `crates/chain-types/build.rs`, which every crate that compiles differently per network shares. It
   picks the vendored blob the People types are generated from, and it decides whether invite-tickets
-  exists: the `polkadot` runtime has no `Game` or
+  exists: the `polkadot` runtime has no
   `ProofOfInk`, so there the crate compiles to nothing and `dub` has no invite-tickets roles. The
   signing path, the transaction-extension tuples and the edge route table are the same on every
   network (the tuples are the union of every known runtime's extensions).
@@ -572,7 +617,10 @@ Operational invariants an agent must respect when touching the code.
   `SELECT … FOR UPDATE SKIP LOCKED ORDER BY created_at LIMIT 1` + flip to `claimed` (no row →
   409 `Ticket race lost`) → sign → post-claim count as `remaining`. The signature is sr25519 by the
   **ticket** key over the **decoded 32-byte account id** of `who` (substrate signing context), not
-  the address string. Pools are keyed `(dim, network)`; FIFO by `created_at`. The api bin never
+  the address string. Pools are keyed `(dim, network)`; FIFO by `created_at`. `ProofOfInk` is the
+  only DIM. Rows stored under the retired `Game` DIM stay in the table, but nothing reads them:
+  a `Game` claim is answered `410 Gone` before any lookup (still charged to the
+  per-subject rate limit, so a retrying old build is throttled with a 429). The api bin never
   touches the People Chain and holds no signing secret besides the pool rows it serves — chain
   RPC and the inviter secret belong only to the single-instance `invite-tickets-pool` bin.
   **`invite-tickets-pool` must not share a signing account with any other submitter** — two
@@ -584,15 +632,15 @@ Operational invariants an agent must respect when touching the code.
 - **`username-indexer` projects Asset Hub's `DotnsGateway::AccountNames`, not People.** The gateway
   issues every device name and records each account's labels there (`{lite, full}`, each with the
   chat key the contracts hold), and announces every write with `NameReserved` or `NameRegistered`.
-  People's `Resources` stops keeping usernames with paritytech/individuality-community#129, so this
-  is the one source that outlives that upgrade. Bootstrap scans the map; each finalized block's
+  Once People's `Resources` stops keeping usernames, this is the one source left. Bootstrap scans the map; each finalized block's
   gateway events name the accounts to re-read. The device-name label is the username, the full label
   shadows it for display, and the chat key is the identifier key, which DUB registers as the chat
   key. Asset Hub has no generated API here: the record and the two events decode dynamically
   against the connected runtime, naming only the fields read. An account with no device-name label, or no
   chat key on either label, cannot fill a row and is skipped. Accounts render with the **People**
-  SS58 prefix, read from the vendored People metadata, because that is how clients know them and
-  Asset Hub's own prefix differs on `testnet`.
+  SS58 prefix, because that is how clients know them and Asset Hub's own prefix differs on
+  `testnet`. The indexer has no People connection to read it from, so it is required configuration
+  (`PEOPLE_SS58_PREFIX`, no default).
   *Trade-off:* a device name that reached People but never Asset Hub (a dotNS lane that failed
   terminally) is not searchable. After the People upgrade it exists nowhere else either.
 - **`username-indexer` serializes projection writes on one Postgres advisory lock.** Bootstrap and
@@ -607,6 +655,12 @@ Operational invariants an agent must respect when touching the code.
   unconditional because the projection is derived state — the alternative is an indexer that resumes
   on a position from a chain it shares no history with and serves the dead chain's usernames. A NULL
   stamp means the row predates the column and is adopted rather than rebuilt.
+- **A projection is usable only with the SS58 prefix it was rendered with.** `sync_state.ss58_prefix`
+  stamps the `PEOPLE_SS58_PREFIX` every `account_id_ss58` was encoded with. The prefix is
+  configuration, so it can change while the chain stays the same; on boot a mismatch discards the
+  checkpoint and the rows together and a full bootstrap re-renders them, because incremental sync
+  only rewrites accounts that change on chain and would otherwise leave the projection mixing two
+  prefixes. A NULL stamp is adopted with the configured prefix, as for the genesis.
 - **`username-indexer` public reads share one per-IP rate-limit bucket, and it is the outermost
   layer on the route.** It does no cryptography by design, so a caller that has exhausted its window
   cannot force JWT verification or puzzle hashing. The gateway forwards the GET surface to the

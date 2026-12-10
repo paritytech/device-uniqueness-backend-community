@@ -416,7 +416,7 @@
         "tags": [
           "Usernames"
         ],
-        "summary": "Reserve a lite username and enqueue it for on-chain registration.",
+        "summary": "Reserve a device name and enqueue it for on-chain registration.",
         "operationId": "register",
         "requestBody": {
           "content": {
@@ -441,7 +441,7 @@
             }
           },
           "202": {
-            "description": "Reservation accepted into the outbox for on-chain registration. With the registration queue enabled (`QUEUE_ENABLED`) and the queue service live, the claim waits in the balance-priority queue and the body additionally carries `registrationOutcome: \"QUEUED\"` plus the claim's queue standing (poll `GET /api/v1/registration/queue` for updates). A down queue service falls back to the direct registration path (no queue fields). With `REGISTRATION_VOUCHERS_ENABLED`, a valid `lifetimePoUDVoucher` bypasses the device gate and the queue: the reservation goes straight to the writer and the body carries `registrationOutcome: \"INSTANT\"`.",
+            "description": "Reservation accepted into the outbox for on-chain registration. With the registration queue enabled (`QUEUE_ENABLED`) and the queue service live, the claim waits in the balance-priority queue and the body additionally carries `registrationOutcome: \"QUEUED\"` plus the claim's queue standing (poll `GET /api/v1/registration/queue` for updates). A down queue service falls back to the direct registration path (no queue fields). With `REGISTRATION_VOUCHERS_ENABLED`, a valid `lifetimePoUDVoucher` bypasses the device gate and the queue: the reservation goes straight to the writer and the body carries `registrationOutcome: \"INSTANT\"`. One device name per account: when `candidateAccountId` already holds a claim (any status but failed, made by any subject) or a device name on Asset Hub, the request is answered with *that* name instead, whatever `username` it asked for, and nothing new is stored. The body carries `registrationOutcome: \"QUEUED\"` and the queue standing only while that claim is queued. A claim refused by any later check is answered the same way when the account holds a claim by then, so a client re-sending a claim after a lost response gets its first claim back even while that first claim is still being stored. The account is matched by its bytes, whatever SS58 prefix it is spelled with. When that claim has landed on People but its dotNS reservation failed or expired, a request for the same name with a newer `dotns` signature re-opens the reservation.",
             "content": {
               "application/json": {
                 "schema": {
@@ -493,7 +493,7 @@
             }
           },
           "409": {
-            "description": "Preferred digits taken, no digits available, username taken, too many pending claims for the authenticated account (it already holds `USERNAME_MAX_OPEN_CLAIMS_PER_SUBJECT` claims, default 3, on any base, that have not landed and still hold a discriminator: in flight, or failed within the last 30 minutes; `{\"error\": \"Too many pending username claims for this account. Try again once one completes.\"}`; temporary, and voucher claims are exempt), or the claim carries `dotns.reservedUsername` for a personhood name that is already owned or whose reservation queue is full — checked against the reserved name itself, which `attest` takes as its own argument and which need not be `username`. The runtime checks that leg *before* it writes the lite username, and the consumer signature covers it, so submitting would cost the whole registration and no server-side retry could rescue it. Re-sign for another `dotns.reservedUsername`.",
+            "description": "Preferred digits taken, no digits available, username taken, too many pending claims for the authenticated account (it already holds `USERNAME_MAX_OPEN_CLAIMS_PER_SUBJECT` claims, default 3, on any base, that have not landed and still hold a discriminator: in flight, or failed within the last 30 minutes; `{\"error\": \"Too many pending username claims for this account. Try again once one completes.\"}`; temporary, and voucher claims are exempt), or the claim carries `dotns.reservedUsername` for a personhood name that is already owned or whose reservation queue is full — checked against the reserved name itself, which `attest` takes as its own argument and which need not be `username`. The runtime checks that leg *before* it writes the device name, and the consumer signature covers it, so submitting would cost the whole registration and no server-side retry could rescue it. Re-sign for another `dotns.reservedUsername`.",
             "content": {
               "application/json": {
                 "schema": {},
@@ -936,6 +936,9 @@
           "409": {
             "description": "Ticket race lost — a concurrent request claimed the contended ticket."
           },
+          "410": {
+            "description": "`dim` is `Game`. The People runtime no longer has Game invitations (players join with devicehood or personhood), so no Game ticket is issued. Checked before any other field, and still counted against the per-subject rate limit."
+          },
           "422": {
             "description": "Pool exhausted — no `available` ticket in the `(dim, network)` pool."
           },
@@ -1039,7 +1042,7 @@
             "description": "This person's redemption limit was exceeded (with `Retry-After`)."
           },
           "503": {
-            "description": "Verification unavailable: no ring-root snapshot yet (chain unreachable since boot), the bounded waiter queue is full, or all verification slots remained busy for the bounded wait. Also returned when the proof verified but the credential provider could not issue and no cached credential was usable, which only the Cloudflare provider can do. Saturation and provider responses include `Retry-After`."
+            "description": "Verification unavailable: no ring-root snapshot yet (chain unreachable since boot), the queue for a verification slot is full, or every slot stayed busy for `TURN_PROOF_MAX_WAIT_MS`. Also returned when the proof verified but the credential provider could not issue and no cached credential was usable, which only the Cloudflare provider can do. Saturation and provider responses include `Retry-After`."
           }
         }
       }
@@ -1106,7 +1109,7 @@
                   "$ref": "#/components/schemas/BuildInfo"
                 },
                 "example": {
-                  "version": "0.10.0",
+                  "version": "0.11.0",
                   "commit": "7ae2f64d0c3e4b5a8f9e1d2c3b4a5f6e7d8c9b0a",
                   "network": "testnet"
                 }
@@ -1242,7 +1245,7 @@
               "string",
               "null"
             ],
-            "description": "The bare personhood name to reserve. Its own name on chain — it need\nnot be `username`, and availability is checked against *this* name, not\nagainst the base of the lite username in the same claim.",
+            "description": "The bare personhood name to reserve. Its own name on chain — it need\nnot be `username`, and availability is checked against *this* name, not\nagainst the base of the device name in the same claim.",
             "example": "reservedname"
           }
         }
@@ -1627,7 +1630,7 @@
           },
           "username": {
             "type": "string",
-            "description": "The username exactly as the chain holds it: the full username when\npresent, otherwise the lite username with its suffix unchanged\n(`alice.06`, never `alice.6` — the padded form is the only one\n`UsernameOwnerOf` answers to).",
+            "description": "The username exactly as the chain holds it: the full username when\npresent, otherwise the device name with its suffix unchanged\n(`alice.06`, never `alice.6` — the padded form is the only one\n`UsernameOwnerOf` answers to).",
             "example": "alice.12"
           },
           "status": {
@@ -1664,8 +1667,8 @@
           },
           "dim": {
             "type": "string",
-            "description": "DIM to claim a ticket for: `Game` or `ProofOfInk`.",
-            "example": "Game"
+            "description": "DIM to claim a ticket for: `ProofOfInk`. `Game` is retired and\nanswers `410 Gone`.",
+            "example": "ProofOfInk"
           }
         }
       },
@@ -1696,8 +1699,8 @@
           },
           "dim": {
             "type": "string",
-            "description": "DIM the ticket funds: `Game` or `ProofOfInk`.",
-            "example": "Game"
+            "description": "DIM the ticket funds: `ProofOfInk`.",
+            "example": "ProofOfInk"
           },
           "network": {
             "type": "string",
@@ -2033,7 +2036,7 @@
     },
     {
       "name": "Invitation Tickets",
-      "description": "Synchronous invitation-credential claims from a pre-staged, on-chain-registered sr25519 keypair pool. The route the shipping iOS/Android apps call for Game / ProofOfInk credentials."
+      "description": "Synchronous invitation-credential claims from a pre-staged, on-chain-registered sr25519 keypair pool. The route the shipping iOS/Android apps call for ProofOfInk credentials. Game invitations are retired: joining a game takes devicehood or personhood."
     },
     {
       "name": "TURN",

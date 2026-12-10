@@ -54,7 +54,9 @@ Twelve crates today (plans may add more independently-deployable service crates)
   `metadata/metadata.<network>.scale` that `DUB_NETWORK` selects. Its `build.rs` is **the** network
   switch: `invite-tickets`, `dub` and `apidoc-gen` name it as their own `build =` script, and it
   emits `cfg(dub_network = "…")` plus `cfg(invite_tickets)` (`testnet`, not `polkadot`). Two values,
-  because two People runtimes — `testnet` is paseo-next-v2, `polkadot` is polkadot-test. Gate
+  because two People runtimes — `testnet` is `next-people-paseo` (paseo-next-v2 and previewnet run it
+  at different versions; the vendored blob is 3007000, individuality v0.3.7), `polkadot` is `people-polkadot`
+  (polkadot-test). Gate
   network-specific code on those cfgs; never read `DUB_NETWORK` at runtime.
 - `chain-client` — reconnecting People Chain connection + the chain-writer signing key (`WriterSigner`); product-agnostic transport shared by the services.
 - `jwt-verify` — the cross-service auth contract: JWKS parsing, Ed25519 signing and verification, claims. It holds **both** halves, but only `device-attestation` is given `JWT_ED25519_SECRET`, so it is the only process that can construct the issuer; every other service builds a verifier from public key material alone. (The crate name predates the issuer moving in.)
@@ -75,7 +77,7 @@ Each service's boundary, persistence, endpoints, and data-flow invariants are in
   It checks **one** network build (`DUB_NETWORK`, default `testnet`). CI runs it for both, so
   run `DUB_NETWORK=polkadot just check` too when touching anything invite-tickets or
   chain-types.
-- `just test-live-db` (also `just test-live`) — the deterministic Postgres gate: 13 suites / 46 ignored tests against a per-run isolated Compose project. CI runs it after `just check`; run both before declaring done.
+- `just test-live-db` (also `just test-live`) — the deterministic Postgres gate: 13 suites / 55 ignored tests against a per-run isolated Compose project. CI runs it after `just check`; run both before declaring done.
 - `just test-live-chain` — optional Postgres + live People Chain suites; external RPC availability keeps it outside the merge/release gate.
 - `just test-live-providers` — optional credentialed APNs/FCM smokes; runs only the providers configured in the environment and fails if neither is configured.
 - `just coverage-db` — canonical deterministic coverage (offline + Postgres). `just coverage-full` additionally merges the optional live-chain suites.

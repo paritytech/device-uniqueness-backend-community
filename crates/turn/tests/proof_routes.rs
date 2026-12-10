@@ -81,6 +81,8 @@ fn proof_config() -> ProofConfig {
             })
             .collect(),
         concurrency: 2,
+        max_wait: Duration::from_millis(50),
+        max_waiters: 4,
     }
 }
 
@@ -800,6 +802,8 @@ async fn a_full_waiter_queue_rejects_another_request() {
     let ring = test_ring();
     let mut config = proof_config();
     config.concurrency = 1;
+    // A wait long enough that a 503 can only come from the full queue.
+    config.max_wait = Duration::from_secs(30);
     let state = state_with_rate_limit(
         Some((config, Some(snapshot_of(ring.commitment.clone())))),
         100,
@@ -810,7 +814,7 @@ async fn a_full_waiter_queue_rejects_another_request() {
         .clone()
         .try_acquire_owned()
         .expect("verification slot");
-    let _waiters: Vec<_> = (0..turn::http::state::MAX_PERMIT_WAITERS)
+    let _waiters: Vec<_> = (0..config_waiters())
         .map(|_| {
             proof_state
                 .waiters
@@ -828,6 +832,46 @@ async fn a_full_waiter_queue_rejects_another_request() {
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+fn config_waiters() -> usize {
+    proof_config().max_waiters
+}
+
+#[tokio::test]
+async fn a_queued_request_is_served_when_a_slot_frees_within_the_wait() {
+    let ring = test_ring();
+    let mut config = proof_config();
+    config.concurrency = 1;
+    config.max_wait = Duration::from_secs(30);
+    let state = state_with_rate_limit(
+        Some((config, Some(snapshot_of(ring.commitment.clone())))),
+        100,
+    );
+    let permit = state
+        .proof
+        .as_ref()
+        .expect("proof state")
+        .permits
+        .clone()
+        .try_acquire_owned()
+        .expect("verification slot");
+    let app = turn::routes(state);
+    let body = fresh_body(&ring, 0);
+    let request =
+        tokio::spawn(
+            async move { post_json(&app, "/api/v1/turn/issue-with-proof", Some(body)).await },
+        );
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(
+        !request.is_finished(),
+        "the request queues while every slot is busy"
+    );
+    drop(permit);
+
+    let (status, _) = request.await.expect("request task");
+    assert_eq!(status, StatusCode::CREATED);
 }
 
 #[tokio::test]

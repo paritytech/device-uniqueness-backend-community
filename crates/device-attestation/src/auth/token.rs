@@ -181,20 +181,21 @@ async fn play_integrity_verdict(
         .and_then(|v| v.to_str().ok())
         .ok_or("missing Auth-Payload integrity token")?;
 
-    let (Some(playstore_digest), Some(website_digest)) = (
-        state.config.android_signing_digest_playstore.as_ref(),
-        state.config.android_signing_digest_website.as_ref(),
-    ) else {
+    let (playstore_digests, website_digests) = (
+        state.config.android_signing_digests_playstore.as_slice(),
+        state.config.android_signing_digests_website.as_slice(),
+    );
+    if playstore_digests.is_empty() || website_digests.is_empty() {
         return Err("android signing digests are not configured".into());
-    };
+    }
 
     let expected_nonce = proof::client_data_hash(challenge, client_id, body);
     let policy = play_integrity::PolicyParams {
         expected_nonce: &expected_nonce,
         mode: state.config.play_integrity_mode,
         package_names: &state.config.android_package_names,
-        playstore_digest,
-        website_digest,
+        playstore_digests,
+        website_digests,
     };
 
     if let (Some(decryption_key), Some(verification_key)) = (
@@ -241,12 +242,13 @@ async fn key_attestation_verdict(
         Err(reason) => return Ok(Err(reason)),
     };
 
-    let (Some(playstore_digest), Some(website_digest)) = (
-        state.config.android_signing_digest_playstore.as_ref(),
-        state.config.android_signing_digest_website.as_ref(),
-    ) else {
+    let (playstore_digests, website_digests) = (
+        state.config.android_signing_digests_playstore.as_slice(),
+        state.config.android_signing_digests_website.as_slice(),
+    );
+    if playstore_digests.is_empty() || website_digests.is_empty() {
         return Ok(Err("android signing digests are not configured".into()));
-    };
+    }
 
     let revoked_serials = match state.crl.revoked_serials().await {
         Ok(serials) => serials,
@@ -260,8 +262,8 @@ async fn key_attestation_verdict(
     let params = key_attest::verify::VerifyParams {
         challenge,
         package_names: &state.config.android_package_names,
-        playstore_digest,
-        website_digest,
+        playstore_digests,
+        website_digests,
         trusted_roots_der: &key_attest::verify::google_roots_der(),
         trusted_verified_boot_keys: key_attest::verify::GRAPHENEOS_VERIFIED_BOOT_KEYS,
         revoked_serials: &revoked_serials,

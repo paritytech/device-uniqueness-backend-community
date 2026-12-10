@@ -34,6 +34,8 @@ fn app(proof: bool) -> axum::Router {
             .into_iter()
             .collect(),
             concurrency: 1,
+            max_wait: Duration::from_millis(50),
+            max_waiters: 4,
         }),
     }))
 }

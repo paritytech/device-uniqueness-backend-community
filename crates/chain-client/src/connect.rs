@@ -176,11 +176,14 @@ async fn report_runtime_version<T: subxt::Config>(
     };
     let spec_version = at_block.spec_version();
     let transaction_version = at_block.transaction_version();
+    let opt_spec_name = live_spec_name(at_block.metadata_ref());
+    let spec_name = opt_spec_name.as_deref().unwrap_or("unknown");
 
     match vendored_spec_version {
         Some(vendored) if vendored != spec_version => tracing::warn!(
             chain,
             url,
+            spec_name,
             spec_version,
             transaction_version,
             vendored_spec_version = vendored,
@@ -195,10 +198,40 @@ async fn report_runtime_version<T: subxt::Config>(
         _ => tracing::info!(
             chain,
             url,
+            spec_name,
             spec_version,
             transaction_version,
             "connected to the chain"
         ),
+    }
+}
+
+/// The runtime's `spec_name`, from the `System::Version` constant of the live
+/// metadata. `None` when the runtime does not expose it in that shape: it only
+/// labels the connect log, so a miss is not an error.
+fn live_spec_name(metadata: &subxt::Metadata) -> Option<String> {
+    use subxt::dynamic::At as _;
+    use subxt::ext::scale_decode::DecodeAsType as _;
+
+    let version = metadata
+        .pallet_by_name("System")?
+        .constant_by_name("Version")?;
+    let value =
+        subxt::dynamic::Value::decode_as_type(&mut version.value(), version.ty(), metadata.types())
+            .ok()?;
+    // `spec_name` is a newtype around a string (`RuntimeString`, `Cow<str>`),
+    // which decodes as a one-field composite: unwrap until the string.
+    let mut name = value.at("spec_name")?;
+    loop {
+        if let Some(name) = name.as_str() {
+            return Some(name.to_owned());
+        }
+        match &name.value {
+            subxt::ext::scale_value::ValueDef::Composite(inner) if inner.len() == 1 => {
+                name = inner.values().next()?;
+            }
+            _ => return None,
+        }
     }
 }
 
@@ -228,6 +261,15 @@ mod tests {
     use subxt_rpcs::rpc_params;
 
     use super::*;
+
+    #[test]
+    fn the_spec_name_is_read_from_the_metadata() {
+        let name = live_spec_name(&chain_types::metadata_arc()).expect("System::Version");
+        assert!(
+            ["next-people-paseo", "people-polkadot"].contains(&name.as_str()),
+            "{name}"
+        );
+    }
 
     #[tokio::test]
     async fn reconnecting_rpc_client_recovers_after_server_restart() -> anyhow::Result<()> {
