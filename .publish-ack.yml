@@ -126,7 +126,7 @@ accepted:
       - docs/api-reference/template.html
       - crates/device-attestation/src/openapi.rs
       - README.md
-    finding: https://identity.dotspark.app appears as the OpenAPI `servers` entry.
+    finding: https://identity.parity-prod.parity.io appears as the OpenAPI `servers` entry.
     reason: >-
       A real, public, unauthenticated reference deployment run by Parity — not
       an internal host. The API reference needs a server URL to be usable as a

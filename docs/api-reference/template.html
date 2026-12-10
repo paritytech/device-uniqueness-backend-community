@@ -808,7 +808,7 @@ table.params td.desc code{
       <div class="meta-grid">
         <div class="meta-cell">
           <div class="meta-label">Base URL</div>
-          <div class="meta-value mono-small">https://identity.dotspark.app</div>
+          <div class="meta-value mono-small" data-base-url>https://identity.parity-prod.parity.io</div>
         </div>
         <div class="meta-cell">
           <div class="meta-label">Auth Mode</div>
@@ -834,7 +834,7 @@ table.params td.desc code{
 
       <div class="base-url-box">
         <span class="label">BASE</span>
-        <span class="url" id="base-url-text">https://identity.dotspark.app</span>
+        <span class="url" id="base-url-text" data-base-url>https://identity.parity-prod.parity.io</span>
         <button class="copy-btn" onclick="copyBaseUrl(this)">copy</button>
         <a class="copy-btn" href="openapi.json" download style="text-decoration:none">openapi.json ↓</a>
       </div>
@@ -951,7 +951,7 @@ table.params td.desc code{
           <span class="curl-title">smoke.sh</span>
           <button class="copy-btn" onclick="copyCurl(this)">copy</button>
         </div>
-<pre class="curl-body">BASE="https://identity.dotspark.app"
+<pre class="curl-body">BASE="<span data-base-url>https://identity.parity-prod.parity.io</span>"
 
 curl -fsS "$BASE/healthcheck"
 curl -fsS "$BASE/readyz"
@@ -967,13 +967,17 @@ curl -fsS "$BASE/.well-known/jwks.json"</pre>
 
     <!-- FOOTER -->
     <footer class="footer">
-      Generated from the current <code>dub</code> route code on <code>2026-07-08</code>. Served at <code>https://identity.dotspark.app</code> (test deployment).
+      Generated from the current <code>dub</code> route code. Served at <code>https://identity.parity-prod.parity.io/docs</code> (reference deployment); opened from another gateway, the base URL above is that gateway.
     </footer>
 
   </div>
 </main>
 
 <script>
+// Served by a gateway, the base URL is that gateway; opened as a file, it stays the reference deployment.
+if (location.protocol === 'https:' || location.protocol === 'http:') {
+  document.querySelectorAll('[data-base-url]').forEach(el => { el.textContent = location.origin; });
+}
 function copyBaseUrl(btn){
   const text = document.getElementById('base-url-text').textContent;
   navigator.clipboard && navigator.clipboard.writeText(text);

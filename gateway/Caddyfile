@@ -83,7 +83,7 @@
 }
 
 # --- Paseo Next v2 -------------------------------------------------------
-{$GATEWAY_ADDRESS:identity.dotspark.app} {
+{$GATEWAY_ADDRESS:localhost} {
 	import routes \
  {$DEVICE_ATTESTATION_UPSTREAM:device-attestation-api-paseo-next-v2:8080} \
  {$USERNAME_INDEXER_UPSTREAM:username-indexer-paseo-next-v2:8080} \

@@ -1075,8 +1075,8 @@ A reload only re-reads the file. Changing the container's *environment* or ports
 pass-through list in `gateway/docker-compose.yml` — needs `up -d`, and accepts
 that brief interruption.
 
-For a different domain, set `GATEWAY_ADDRESS` in the edge project's environment
-rather than editing the file. Certificates live in `edge_caddy_data` and renew
+Set `GATEWAY_ADDRESS` to your domain in the edge project's environment rather
+than editing the file; unset, the site answers only `localhost`. Certificates live in `edge_caddy_data` and renew
 automatically. `https://<domain>/docs` serves `docs/api-reference/` mounted from
 the checkout; a pull updates the files, but recreate the edge project if the
 mount looks stale.

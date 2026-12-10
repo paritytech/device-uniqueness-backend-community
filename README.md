@@ -143,7 +143,7 @@ secret boundaries the compose file enforces and why they are worth keeping.
 | How to contribute | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 A live reference deployment of this code runs at
-<https://identity.dotspark.app> ([API reference](https://identity.dotspark.app/docs)).
+<https://identity.parity-prod.parity.io> ([API reference](https://identity.parity-prod.parity.io/docs)).
 It exists so the API is explorable without deploying anything. It is a test
 deployment operated by Parity on a test network — do not build against it, and do
 not expect it to be there.

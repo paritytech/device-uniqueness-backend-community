@@ -47,7 +47,7 @@ Every other route answers `{ error }`, a human-readable summary, plus a `fields`
 of `{ field, message }` when the failure is per-field validation."
     ),
     servers(
-        (url = "https://identity.dotspark.app", description = "Test deployment")
+        (url = "https://identity.parity-prod.parity.io", description = "Reference deployment")
     ),
     tags(
         (name = "Liveness & Readiness", description = "Process, liveness, and readiness probes."),

@@ -11,8 +11,8 @@
   },
   "servers": [
     {
-      "url": "https://identity.dotspark.app",
-      "description": "Test deployment"
+      "url": "https://identity.parity-prod.parity.io",
+      "description": "Reference deployment"
     }
   ],
   "paths": {

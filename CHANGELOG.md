@@ -26,6 +26,12 @@ Runtimes this release was tested against:
   the writer already reads. The transaction-extension tuple keeps
   `GameAsInvited`, so a binary pointed at a node still on `3006000` still signs.
 
+- **The edge answers `localhost` unless `GATEWAY_ADDRESS` is set.** Its
+  default site was `identity.dotspark.app`, which is retired; an edge that
+  relied on that default must now set `GATEWAY_ADDRESS` to its domain. The API
+  reference and README point at the reference deployment,
+  `https://identity.parity-prod.parity.io`.
+
 ### Added
 
 - **Every role checks the chain runtimes it uses when it connects.** Each lists
