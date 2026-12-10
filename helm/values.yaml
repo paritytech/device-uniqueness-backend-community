@@ -330,7 +330,8 @@ workloads:
       DOTNS_SETTLE_MAX_ACCOUNTS: "5"
       QUEUE_FALLBACK_AFTER_SECS: "60"
 
-  # testnet builds only — disable both invite-tickets workloads on `polkadot`.
+  # Needs a People runtime with ProofOfInk — disable both invite-tickets
+  # workloads on polkadot-test (`people-polkadot` has none).
   invite-tickets-api:
     enabled: true
     kind: http
