@@ -47,6 +47,14 @@ impl Status {
         }
     }
 
+    /// The status a stored `status` string names.
+    #[must_use]
+    pub fn parse(stored: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|status| status.as_str() == stored)
+    }
+
     /// The stored `status` string.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -193,6 +201,11 @@ pub enum InsertError {
     /// [`insert_capped`] returns this.
     #[error("too many open claims for this account")]
     TooManyOpenClaims,
+    /// The candidate account already holds a [live claim](live_claim_of): a
+    /// candidate registers one device name. Only [`insert_capped`] returns
+    /// this, and it is checked before the cap.
+    #[error("the candidate already holds {}", .0.full_username)]
+    CandidateHasClaim(LiveClaim),
     #[error(transparent)]
     Db(#[from] sqlx::Error),
 }
@@ -217,6 +230,13 @@ const OPEN_CLAIMS_LOCK_CLASS: i32 = 0x0DB0_0C1A;
 /// transaction, so concurrent claims cannot both pass at `max_open - 1`. On a
 /// caller's transaction it runs as a savepoint, and the lock is held until the
 /// caller commits. `queue_group` is `Some` for the `QUEUED` intake lane.
+///
+/// Before the cap, the claim is refused with [`InsertError::CandidateHasClaim`]
+/// when its candidate already holds a [live claim](live_claim_of), read under
+/// [`lock_candidate`]: a client that re-sends a claim the first copy of which
+/// is still being stored cannot slip a second name past intake's own check.
+/// The subject lock is always taken before the candidate lock, so two claims
+/// never wait on each other in opposite orders.
 pub async fn insert_capped<'a, A>(
     conn: A,
     r: &NewReservation,
@@ -227,12 +247,18 @@ where
     A: sqlx::Acquire<'a, Database = sqlx::Postgres>,
 {
     let mut tx = conn.begin().await?;
-    if let Some(max_open) = max_open {
+    if max_open.is_some() {
         sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
             .bind(OPEN_CLAIMS_LOCK_CLASS)
             .bind(&r.account_id)
             .execute(&mut *tx)
             .await?;
+    }
+    lock_candidate(&mut *tx, &r.candidate_account_id).await?;
+    if let Some(live) = live_claim_of(&mut *tx, &r.candidate_account_id).await? {
+        return Err(InsertError::CandidateHasClaim(live));
+    }
+    if let Some(max_open) = max_open {
         if open_claims(&mut *tx, &r.account_id).await? >= i64::from(max_open.get()) {
             return Err(InsertError::TooManyOpenClaims);
         }
@@ -264,6 +290,111 @@ where
         .bind(FAILED_DISCRIMINATOR_HOLD.whole_seconds())
         .fetch_one(executor)
         .await
+}
+
+/// Advisory-lock class for [`lock_candidate`]. The second key is
+/// `hashtext(candidate_account_id)`.
+const CANDIDATE_LOCK_CLASS: i32 = 0x0DB0_0CA0;
+
+/// Serialize claims for one candidate account until the caller's transaction
+/// ends, so a [`live_claim_of`] read and the insert it guards cannot interleave
+/// with another claim for the same candidate. Claims for different candidates
+/// never wait on each other.
+pub async fn lock_candidate<'e, E>(
+    executor: E,
+    candidate_account_id: &str,
+) -> Result<(), sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
+        .bind(CANDIDATE_LOCK_CLASS)
+        .bind(candidate_account_id)
+        .execute(executor)
+        .await?;
+    Ok(())
+}
+
+/// A claim the outbox holds for a candidate account, as intake reports it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveClaim {
+    pub id: i64,
+    pub base: String,
+    pub digits: String,
+    pub full_username: String,
+    pub status: Status,
+    /// The row's queue priority group, read while it is `QUEUED`.
+    pub queue_group: i32,
+}
+
+/// The claim `candidate_account_id` already holds: a row in any status but
+/// `FAILED_TERMINAL`, so one that landed or can still land. An `ASSIGNED` row
+/// wins over an open one, then the oldest.
+///
+/// One device name per account: People registers a candidate once, so every
+/// further claim for it could only fail on chain, or, before the writer
+/// stopped reading `PeopleLite::AlreadyRegistered` as landed, put a second
+/// name on Asset Hub. The candidate is matched as stored: every client
+/// encodes it with the relay chain's SS58 prefix.
+pub async fn live_claim_of<'e, E>(
+    executor: E,
+    candidate_account_id: &str,
+) -> Result<Option<LiveClaim>, sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let row = sqlx::query(
+        "SELECT id, base, digits, full_username, status, queue_group \
+         FROM username_reservations \
+         WHERE candidate_account_id = $1 AND status <> 'FAILED_TERMINAL' \
+         ORDER BY (status = 'ASSIGNED') DESC, created_at ASC, id ASC LIMIT 1",
+    )
+    .bind(candidate_account_id)
+    .fetch_optional(executor)
+    .await?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let status: String = row.try_get("status")?;
+    let status = Status::parse(&status).ok_or_else(|| sqlx::Error::ColumnDecode {
+        index: "status".to_string(),
+        source: format!("unknown status {status:?}").into(),
+    })?;
+    Ok(Some(LiveClaim {
+        id: row.try_get("id")?,
+        base: row.try_get("base")?,
+        digits: row.try_get("digits")?,
+        full_username: row.try_get("full_username")?,
+        status,
+        queue_group: row.try_get("queue_group")?,
+    }))
+}
+
+/// The username of a row other than `id` that is `ASSIGNED` to
+/// `candidate_account_id`, if any.
+///
+/// The writer reads it before it assigns a People row from anything but the
+/// row's own successful submission. On a runtime that keeps no usernames, what
+/// the chain shows is only that the candidate is registered, not under which
+/// row; and `PeopleLite::AlreadyRegistered` says the same. A candidate that
+/// another row already holds is that row's, so this one is a duplicate.
+pub async fn other_assigned_name<'e, E>(
+    executor: E,
+    candidate_account_id: &str,
+    id: i64,
+) -> Result<Option<String>, sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    sqlx::query_scalar(
+        "SELECT full_username FROM username_reservations \
+         WHERE candidate_account_id = $1 AND status = 'ASSIGNED' AND id <> $2 \
+         ORDER BY created_at ASC, id ASC LIMIT 1",
+    )
+    .bind(candidate_account_id)
+    .bind(id)
+    .fetch_optional(executor)
+    .await
 }
 
 pub async fn insert<'e, E>(executor: E, r: &NewReservation) -> Result<i64, InsertError>

@@ -35,12 +35,17 @@ fn mint_token() -> String {
     format!("{payload}.{signature}")
 }
 
-fn claim_body(base: &str, voucher: Option<&str>) -> serde_json::Value {
-    use std::str::FromStr as _;
-    use subxt_signer::sr25519::Keypair;
-    use subxt_signer::SecretUri;
+/// A candidate account no other claim uses, so each claim is a new account's
+/// and not answered with an earlier claim for the same one.
+fn fresh_candidate() -> subxt_signer::sr25519::Keypair {
+    subxt_signer::sr25519::Keypair::from_secret_key(rand::random()).expect("a keypair")
+}
 
-    let keypair = Keypair::from_uri(&SecretUri::from_str("//Alice").unwrap()).unwrap();
+fn claim_body(
+    keypair: &subxt_signer::sr25519::Keypair,
+    base: &str,
+    voucher: Option<&str>,
+) -> serde_json::Value {
     let candidate = keypair.public_key();
     let ring = [7u8; 32];
     let mut message = Vec::new();
@@ -159,7 +164,9 @@ async fn voucher_claim_is_instant_over_the_production_router() {
     .await
     .expect("mint voucher");
 
-    let (status, body) = post_claim(&app, &token, &claim_body(&base, Some(&key))).await;
+    let claimant = fresh_candidate();
+    let first = claim_body(&claimant, &base, Some(&key));
+    let (status, body) = post_claim(&app, &token, &first).await;
     assert_eq!(status, 202, "voucher claim: {body}");
     assert_eq!(body["registrationOutcome"], "INSTANT", "{body}");
     assert_eq!(body["base_username"], base.as_str(), "{body}");
@@ -180,11 +187,38 @@ async fn voucher_claim_is_instant_over_the_production_router() {
         eligibility::VoucherState::Spent
     );
 
-    let (status, body) = post_claim(&app, &token, &claim_body(&base, Some(&key))).await;
+    let username = body["username"].clone();
+
+    // A client re-sending the same claim, as an HTTP client retrying a lost
+    // response does, gets the first claim back: no second row, and a 202 the
+    // app reads as its name rather than a 409 it reads as "taken".
+    let (status, body) = post_claim(&app, &token, &first).await;
+    assert_eq!(status, 202, "re-sent claim: {body}");
+    assert_eq!(body["username"], username, "the first claim's name: {body}");
+    assert!(body.get("registrationOutcome").is_none(), "{body}");
+    let rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM username_reservations WHERE base = $1")
+            .bind(&base)
+            .fetch_one(&pool)
+            .await
+            .expect("count rows");
+    assert_eq!(rows, 1, "the re-sent claim stores nothing");
+
+    let (status, body) = post_claim(
+        &app,
+        &token,
+        &claim_body(&fresh_candidate(), &base, Some(&key)),
+    )
+    .await;
     assert_eq!(status, 400, "{body}");
     assert_eq!(body["error"], "Voucher already used", "{body}");
 
-    let (status, body) = post_claim(&app, &token, &claim_body(&base, Some("no-such-key"))).await;
+    let (status, body) = post_claim(
+        &app,
+        &token,
+        &claim_body(&fresh_candidate(), &base, Some("no-such-key")),
+    )
+    .await;
     assert_eq!(status, 400, "{body}");
     assert_eq!(body["error"], "Voucher not found", "{body}");
 

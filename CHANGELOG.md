@@ -114,6 +114,39 @@ polkadot-test. Without it the indexer refuses to boot.
   - Game rows already in the `invite_tickets` table stay there and are never
     claimed. No migration.
 
+### Fixed
+
+- **An account gets one device name.** A second claim for the same
+  candidate account could land a second name on Asset Hub: the writer read
+  `PeopleLite::AlreadyRegistered` ("the candidate is already registered") as
+  "this row landed", marked the duplicate `ASSIGNED`, and the dotNS lane then
+  reserved its label too. The usual trigger was a client re-sending a claim
+  after a lost response: the re-send asked for the first claim's digits, got a
+  `409`, and the app claimed the next free digit.
+  - `POST /api/v1/usernames` for a candidate that already holds a claim (any
+    status but `FAILED_TERMINAL`, from any subject) answers `202` with that
+    claim's username, and its queue standing while it is `QUEUED`. Nothing new
+    is stored. It is checked once the signatures verify and before the digit
+    and reservation checks, and again under a per-candidate lock at insert, so
+    concurrent copies of one claim store one row. A claim refused by any later
+    check (its digits, its reserved name, a device gate) is answered the same
+    way if the account holds a claim by then: the first copy of a re-sent
+    claim, still being stored when the re-send was checked, is what took them.
+  - With no claim in the outbox, a device name in Asset Hub's
+    `DotnsGateway::AccountNames` for the candidate is answered the same way.
+    `device-attestation-api` now requires that storage entry on Asset Hub.
+  - The writer assigns a row on `AlreadyRegistered` only when the chain shows
+    the row's own name owned by the candidate; otherwise it fails the row, and
+    its dotNS half is `ABANDONED`. When the owner read itself fails, the row is
+    re-queued without spending an attempt. It never assigns a People row while
+    another row for the same candidate is `ASSIGNED`.
+  - Accounts that already hold two names on Asset Hub keep them; nothing is
+    reverted. Migration `0016` closes, once, the open dotNS half of every
+    duplicate the old writer left `ASSIGNED`, so it is never submitted: a row
+    whose account already has an `ASSIGNED` row that is reserved, in flight, or
+    stored first gets `dotns_status = 'ABANDONED'`. Migration `0015` adds an
+    index for the per-candidate reads.
+
 ## [0.10.0] - 2026-12-02
 
 Runtime versions this release targets:

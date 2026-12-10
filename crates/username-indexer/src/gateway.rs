@@ -44,8 +44,11 @@ pub(crate) fn account_names() -> DynamicAddress<(AccountId32,), AccountNameRecor
 #[derive(Debug, Clone, PartialEq, Eq, DecodeAsType)]
 #[decode_as_type(crate_path = "subxt::ext::scale_decode")]
 pub(crate) struct AccountNameRecord {
-    /// The account's device-name label, `<base>.<digits>`. `reserve_name`
-    /// rejects a candidate that already holds one, so there is only ever one.
+    /// The account's device-name label, `<base>.<digits>`. One at most: a
+    /// gateway runtime with `AccountAlreadyHasDeviceName` rejects a second
+    /// `reserve_name` for the candidate. One without it accepts it and
+    /// overwrites this field, leaving the earlier label only in
+    /// `LiteLabelOwner`; device-attestation gives an account one name.
     pub lite: Option<NameEntry>,
     /// The registered full-person label.
     pub full: Option<NameEntry>,

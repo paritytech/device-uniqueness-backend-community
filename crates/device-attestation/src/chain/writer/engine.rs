@@ -13,7 +13,6 @@
 //! mapping that does not line up is discarded, never guessed at.
 
 use std::{
-    collections::HashMap,
     marker::PhantomData,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
@@ -484,11 +483,8 @@ impl<L: Lane> Drain<L> {
                 self.nonce = None;
                 let failure = Failure::of(&e);
                 let reason = e.to_string();
-                let observed = chain
-                    .owner((r.full_username.as_str(), candidate))
-                    .await
-                    .ok()
-                    .flatten();
+                let observed =
+                    OwnerRead::of(chain.owner((r.full_username.as_str(), candidate)).await);
                 self.settle(cx, r, candidate, observed, &failure, &reason)
                     .await
             }
@@ -575,7 +571,7 @@ impl<L: Lane> Drain<L> {
         metrics::counter!("dub_chain_batch_item_failed_total", "lane" => L::NAME)
             .increment(failed.len() as u64);
         let owners = match chain.owners(&failed).await {
-            Ok(owners) => owners,
+            Ok(owners) => Some(owners),
             Err(e) => {
                 // Best-effort, exactly as the single-submit path's reconcile
                 // read is: an unread owner simply means the row retries.
@@ -584,7 +580,7 @@ impl<L: Lane> Drain<L> {
                     error = %e,
                     "post-batch owner read failed; failed items will retry"
                 );
-                HashMap::new()
+                None
             }
         };
 
@@ -593,7 +589,9 @@ impl<L: Lane> Drain<L> {
                 self.record(cx, r, Outcome::Landed).await?;
                 continue;
             };
-            let observed = owners.get(&r.full_username).copied();
+            let observed = owners.as_ref().map_or(OwnerRead::Unread, |owners| {
+                OwnerRead::Read(owners.get(&r.full_username).copied())
+            });
             // A batch item's own result is a dispatch error.
             self.settle(cx, r, *candidate, observed, &Failure::Other, &reason)
                 .await?;
@@ -608,7 +606,7 @@ impl<L: Lane> Drain<L> {
         cx: &Cx<'_>,
         r: &Reservation,
         candidate: [u8; 32],
-        observed: Option<[u8; 32]>,
+        observed: OwnerRead,
         failure: &Failure,
         reason: &str,
     ) -> Result<(), WriterError> {
@@ -624,6 +622,14 @@ impl<L: Lane> Drain<L> {
             SubmitFailureAction::Park => self.record(cx, r, Outcome::Park(reason)).await,
             SubmitFailureAction::Retry => self.record(cx, r, Outcome::Retry(reason)).await,
             SubmitFailureAction::Defer => self.record(cx, r, signer_defer(failure, reason)).await,
+            SubmitFailureAction::Recheck => {
+                let outcome = Outcome::Defer {
+                    until: OffsetDateTime::now_utc() + BATCH_RECONCILE_BACKOFF,
+                    reason,
+                    cause: Defer::Unread,
+                };
+                self.record(cx, r, outcome).await
+            }
             SubmitFailureAction::Fail => {
                 self.record(cx, r, Outcome::Failed(&terminal_reason(reason)))
                     .await
@@ -832,12 +838,42 @@ pub(super) enum SubmitFailureAction {
     /// Hold the row on a shared backoff at an unchanged `attempt`, because the
     /// failure is the signer's, not the row's. See [`SIGNER_CONTENTION`].
     Defer,
+    /// Re-queue at an unchanged attempt for the next pass's owner read to
+    /// decide: the chain's verdict needs a read that failed.
+    Recheck,
     Fail,
 }
 
-/// The one runtime error that *is* success: the username is already registered
-/// to the candidate, so the row is on chain and belongs in `ASSIGNED`.
+/// The runtime's "the candidate is already registered": the candidate account
+/// is a lite person, under *some* registration. That is this row's own only
+/// when the chain shows the row's name owned by the candidate, which a resubmit
+/// of a row that already landed gets; any other row is a second claim for an
+/// account that already has its device name, and fails like any rejection.
+/// Read before that rule: a row whose owner read failed is re-queued without
+/// spending an attempt, so the next pass's read decides.
 const ALREADY_REGISTERED: &str = "PeopleLite::AlreadyRegistered";
+
+/// What the chain showed as the owner of a row's name after its submission
+/// failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum OwnerRead {
+    /// The read answered: the owner, `None` when the name is unregistered.
+    Read(Option<[u8; 32]>),
+    /// The read failed, so the chain's state is unknown.
+    Unread,
+}
+
+impl OwnerRead {
+    /// A best-effort owner read's result.
+    pub(super) fn of(read: Result<Option<[u8; 32]>>) -> Self {
+        read.map_or(Self::Unread, Self::Read)
+    }
+
+    /// Whether the chain shows the name owned by `candidate`.
+    fn shows(self, candidate: [u8; 32]) -> bool {
+        self == Self::Read(Some(candidate))
+    }
+}
 
 pub(super) const PARK_BACKOFF_SECS: i64 = 300;
 
@@ -890,8 +926,8 @@ const REGISTRATION_PALLETS: &[&str] = &["PeopleLite::", "Resources::"];
 /// never failed for it. Unlike an unfunded signer these are dispatch errors,
 /// so each parked pass pays one transaction fee for the batch it submitted.
 ///
-/// `PeopleLite::AlreadyRegistered` is not listed. It means success and is
-/// handled before this check.
+/// `PeopleLite::AlreadyRegistered` is not listed: it is the row's own verdict
+/// (see [`ALREADY_REGISTERED`]).
 const NOT_THE_ROWS_FAULT: &[&str] = &[
     // The attester has used up its attestation allowance.
     "PeopleLite::NoAttestationAllowance",
@@ -930,13 +966,18 @@ pub(super) fn terminal_reason(reason: &str) -> String {
 pub(super) fn classify_submit_failure(
     failure: &Failure,
     reason: &str,
-    observed_owner: Option<[u8; 32]>,
+    observed: OwnerRead,
     candidate: [u8; 32],
     completed_attempts: i32,
     max_attempts: i32,
 ) -> SubmitFailureAction {
-    if observed_owner == Some(candidate) || reason.contains(ALREADY_REGISTERED) {
+    if observed.shows(candidate) {
         SubmitFailureAction::Assign
+    } else if reason.contains(ALREADY_REGISTERED) && observed == OwnerRead::Unread {
+        // Unknown whether this row landed, so it is neither failed nor
+        // charged: failing a row that did land would leave its candidate
+        // registered with no device name, for good.
+        SubmitFailureAction::Recheck
     } else if failure.is_unfunded_signer() || is_attester_condition(reason) {
         SubmitFailureAction::Park
     } else if failure.is_signer_contention() {
@@ -966,7 +1007,14 @@ mod tests {
         completed: i32,
         max: i32,
     ) -> SubmitFailureAction {
-        classify_submit_failure(&Failure::Other, reason, observed, candidate, completed, max)
+        classify_submit_failure(
+            &Failure::Other,
+            reason,
+            OwnerRead::Read(observed),
+            candidate,
+            completed,
+            max,
+        )
     }
 
     /// A failure classified by its type alone; its text plays no part.
@@ -980,7 +1028,7 @@ mod tests {
         classify_submit_failure(
             &failure,
             "the node's own words",
-            observed,
+            OwnerRead::Read(observed),
             candidate,
             completed,
             max,
@@ -1176,7 +1224,7 @@ mod tests {
             SubmitFailureAction::Assign
         );
         assert_eq!(
-            dispatch(ALREADY_REGISTERED, None, candidate, 1, 3),
+            dispatch(ALREADY_REGISTERED, Some(candidate), candidate, 1, 3),
             SubmitFailureAction::Assign
         );
         assert_eq!(
@@ -1284,7 +1332,7 @@ mod tests {
             classify_submit_failure(
                 &contested_nonce(),
                 "PeopleLite::InvalidAttestationSignature",
-                None,
+                OwnerRead::Read(None),
                 [7; 32],
                 1,
                 8
@@ -1294,17 +1342,55 @@ mod tests {
     }
 
     #[test]
-    fn rendered_already_registered_still_assigns() {
-        assert_eq!(
-            dispatch(
-                "proxied call failed: PeopleLite::AlreadyRegistered",
-                None,
-                [7; 32],
-                1,
-                3
-            ),
-            SubmitFailureAction::Assign
-        );
+    fn already_registered_assigns_only_when_the_chain_shows_the_rows_own_name() {
+        let candidate = [7; 32];
+        for reason in [
+            ALREADY_REGISTERED.to_string(),
+            format!("proxied call failed: {ALREADY_REGISTERED}"),
+        ] {
+            // A resubmit of a row that already landed.
+            assert_eq!(
+                dispatch(&reason, Some(candidate), candidate, 1, 3),
+                SubmitFailureAction::Assign,
+                "{reason}: the row's own name is the candidate's"
+            );
+            // A second claim for an account that already has its device name:
+            // the giraffe.01 / giraffe.02 case. Never landed, never will.
+            for observed in [None, Some([8; 32])] {
+                assert_eq!(
+                    dispatch(&reason, observed, candidate, 1, 3),
+                    SubmitFailureAction::Fail,
+                    "{reason}: the candidate holds another name ({observed:?})"
+                );
+            }
+            assert!(terminal_reason(&reason).starts_with("rejected deterministically"));
+        }
+    }
+
+    #[test]
+    fn already_registered_with_an_unread_owner_is_never_failed_or_charged() {
+        // The row may well have landed: failing it would leave the candidate
+        // registered on People with no device name, and every later claim
+        // for it refused.
+        let candidate = [7; 32];
+        for completed in [1, 3, 99] {
+            assert_eq!(
+                classify_submit_failure(
+                    &Failure::Other,
+                    ALREADY_REGISTERED,
+                    OwnerRead::Unread,
+                    candidate,
+                    completed,
+                    3,
+                ),
+                SubmitFailureAction::Recheck,
+                "attempt {completed}"
+            );
+        }
+    }
+
+    #[test]
+    fn another_pallets_already_registered_is_not_the_peoples_verdict() {
         assert_eq!(
             dispatch(
                 "proxied call failed: DotnsGateway::AlreadyRegistered",

@@ -22,7 +22,7 @@ use tokio::sync::mpsc;
 use tokio::task::JoinSet;
 
 use super::dotns::{mark, sign, Dotns, Signed, DOTNS_TX_MORTALITY_BLOCKS};
-use super::engine::{Cx, Drain, FINALIZE_TIMEOUT};
+use super::engine::{Cx, Drain, OwnerRead, FINALIZE_TIMEOUT};
 use super::error::{Op, WriterError};
 use super::events::{verdict, Verdict};
 use super::failure::{self, Failure, Refusal, Refused};
@@ -457,11 +457,8 @@ async fn broadcast(
             let failure = Failure::Refused(refusal);
             drain.fence = Some(tx_hash);
             let done = if let [(r, candidate)] = rows {
-                let observed = chain
-                    .owner((r.full_username.as_str(), *candidate))
-                    .await
-                    .ok()
-                    .flatten();
+                let observed =
+                    OwnerRead::of(chain.owner((r.full_username.as_str(), *candidate)).await);
                 drain
                     .settle(cx, r, *candidate, observed, &failure, &reason)
                     .await
@@ -728,11 +725,8 @@ async fn record_verdict(
             }
             Verdict::Single(Err(reason)) => {
                 for (r, candidate) in rows {
-                    let observed = chain
-                        .owner((r.full_username.as_str(), *candidate))
-                        .await
-                        .ok()
-                        .flatten();
+                    let observed =
+                        OwnerRead::of(chain.owner((r.full_username.as_str(), *candidate)).await);
                     drain
                         .settle(cx, r, *candidate, observed, &Failure::Other, &reason)
                         .await?;

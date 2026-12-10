@@ -214,6 +214,18 @@ impl Lane for People {
                 if !lease::fence(&mut tx, &guard.lease_name, &guard.holder_id, guard.epoch).await? {
                     return Err(WriterError::LeaseLost(Op::Landing));
                 }
+                // A candidate registers once. On a runtime without usernames
+                // the chain only shows that the candidate is registered, not
+                // under which row, so a second row for it reads as landed too;
+                // the first row assigned holds the registration.
+                if let Some(held) =
+                    outbox::other_assigned_name(&mut *tx, &r.candidate_account_id, r.id).await?
+                {
+                    drop(tx);
+                    let reason =
+                        format!("{DUPLICATE_CANDIDATE}: the candidate already holds {held}");
+                    return fail(pool, guard, r, &reason).await;
+                }
                 if !outbox::mark_assigned(&mut *tx, guard, r.id).await? {
                     return Err(WriterError::LeaseLost(Op::Landing));
                 }
@@ -275,34 +287,49 @@ impl Lane for People {
                 observe_defer(Self::NAME, r, until, reason, cause);
             }
             Outcome::Failed(reason) | Outcome::Expired(reason) => {
-                let mut tx = pool.begin().await?;
-                if !lease::fence(&mut tx, &guard.lease_name, &guard.holder_id, guard.epoch).await? {
-                    return Err(WriterError::LeaseLost(Op::Failing));
-                }
-                if !outbox::mark_failed(&mut *tx, guard, r.id, reason).await? {
-                    return Err(WriterError::LeaseLost(Op::Failing));
-                }
-                let released =
-                    crate::widevine::store::release_for_reservation(&mut *tx, r.id).await?;
-                tx.commit().await?;
-                if released {
-                    tracing::info!(
-                        id = r.id,
-                        "widevine device record released with the failed claim"
-                    );
-                }
-                record_submit_outcome(Self::NAME, "terminal");
-                tracing::warn!(
-                    id = r.id,
-                    username = %r.full_username,
-                    payload_version = r.payload_version,
-                    reason,
-                    "registration failed terminally"
-                );
+                fail(pool, guard, r, reason).await?;
             }
         }
         Ok(())
     }
+}
+
+/// Why a row that read as landed was failed instead: its candidate is already
+/// registered under another row.
+const DUPLICATE_CANDIDATE: &str = "not assigned, candidate already registered";
+
+/// Fail `r` terminally, releasing its Widevine device record with it. Its open
+/// dotNS half is closed as `ABANDONED` by the same write.
+async fn fail(
+    pool: &PgPool,
+    guard: &Guard,
+    r: &Reservation,
+    reason: &str,
+) -> Result<(), WriterError> {
+    let mut tx = pool.begin().await?;
+    if !lease::fence(&mut tx, &guard.lease_name, &guard.holder_id, guard.epoch).await? {
+        return Err(WriterError::LeaseLost(Op::Failing));
+    }
+    if !outbox::mark_failed(&mut *tx, guard, r.id, reason).await? {
+        return Err(WriterError::LeaseLost(Op::Failing));
+    }
+    let released = crate::widevine::store::release_for_reservation(&mut *tx, r.id).await?;
+    tx.commit().await?;
+    if released {
+        tracing::info!(
+            id = r.id,
+            "widevine device record released with the failed claim"
+        );
+    }
+    record_submit_outcome(People::NAME, "terminal");
+    tracing::warn!(
+        id = r.id,
+        username = %r.full_username,
+        payload_version = r.payload_version,
+        reason,
+        "registration failed terminally"
+    );
+    Ok(())
 }
 
 async fn sign(
@@ -611,5 +638,162 @@ mod tests {
             "a row failing both checks is reported for its version, since re-signing \
              in the old format would not help"
         );
+    }
+}
+
+/// The duplicate-candidate guard against a real database: [`People::record`]
+/// is the only path that writes a People row `ASSIGNED`, so it is driven
+/// directly with the outcomes the engine hands it.
+#[cfg(test)]
+mod duplicate_guard_live {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::chain::outbox::NewReservation;
+    use crate::chain::writer::fixtures::reservation;
+    use crate::widevine::store::{self as widevine, PendingDevice};
+
+    fn new_row(candidate: &str, base: &str, digits: &str) -> NewReservation {
+        NewReservation {
+            account_id: format!("guard-subject-{digits}"),
+            candidate_account_id: candidate.to_string(),
+            base: base.to_string(),
+            digits: digits.to_string(),
+            full_username: format!("{base}.{digits}"),
+            candidate_signature: vec![1; 64],
+            ring_vrf_key: vec![2; 32],
+            proof_of_ownership: vec![3; 64],
+            consumer_registration_signature: vec![4; 64],
+            identifier_key: vec![5; 65],
+            dotns_signature: Some(vec![6; 64]),
+            dotns_signed_at: Some(1_750_000_000),
+            reserved_username: None,
+            payload_version: 1,
+        }
+    }
+
+    /// The claimed row the engine would hand `record`, for stored row `id`.
+    fn claimed(id: i64, new: &NewReservation) -> Reservation {
+        Reservation {
+            id,
+            full_username: new.full_username.clone(),
+            candidate_account_id: new.candidate_account_id.clone(),
+            created_at: OffsetDateTime::now_utc(),
+            ..reservation()
+        }
+    }
+
+    async fn state(pool: &PgPool, id: i64) -> (String, Option<String>, Option<String>) {
+        let row = sqlx::query(
+            "SELECT status, last_error, dotns_status FROM username_reservations WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .expect("row");
+        use sqlx::Row as _;
+        (
+            row.get("status"),
+            row.get("last_error"),
+            row.get("dotns_status"),
+        )
+    }
+
+    #[tokio::test]
+    #[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
+    async fn a_second_row_for_an_assigned_candidate_fails_and_abandons_its_dotns_half() {
+        let database_url = std::env::var("DEVICE_ATTESTATION_TEST_DATABASE_URL")
+            .expect("DEVICE_ATTESTATION_TEST_DATABASE_URL is required");
+        let pool = crate::db::connect(&database_url)
+            .await
+            .expect("connect and migrate");
+        let pid = std::process::id();
+        let base = format!("guardtest{pid}");
+        let candidate = format!("guard-candidate-{pid}");
+        let lease_name = format!("guard-test-{pid}");
+        let epoch = lease::try_acquire(&pool, &lease_name, "holder", Duration::from_secs(60))
+            .await
+            .expect("lease")
+            .expect("free lease");
+        let guard = Guard {
+            lease_name: lease_name.clone(),
+            holder_id: "holder".to_string(),
+            epoch,
+        };
+
+        let first_new = new_row(&candidate, &base, "01");
+        let first = outbox::insert(&pool, &first_new).await.expect("first row");
+        let second_new = new_row(&candidate, &base, "02");
+        let second = outbox::insert(&pool, &second_new)
+            .await
+            .expect("second row");
+        let device = PendingDevice {
+            hmac: [u8::try_from(pid % 251).unwrap(); 32],
+        };
+        sqlx::query("DELETE FROM widevine_devices WHERE device_hmac = $1")
+            .bind(&device.hmac[..])
+            .execute(&pool)
+            .await
+            .expect("pre-clean device");
+        widevine::insert_pending(&pool, &device, second)
+            .await
+            .expect("the second claim's device record");
+
+        // The first claim is the candidate's registration.
+        People::record(
+            &pool,
+            &guard,
+            &claimed(first, &first_new),
+            Outcome::Landed,
+            None,
+        )
+        .await
+        .expect("record");
+        assert_eq!(state(&pool, first).await.0, "ASSIGNED");
+
+        // The second reads as landed too: on a runtime without usernames the
+        // chain only shows that the candidate is registered.
+        People::record(
+            &pool,
+            &guard,
+            &claimed(second, &second_new),
+            Outcome::Observed,
+            None,
+        )
+        .await
+        .expect("record");
+        let (status, last_error, dotns) = state(&pool, second).await;
+        assert_eq!(status, "FAILED_TERMINAL");
+        let last_error = last_error.expect("a reason");
+        assert!(
+            last_error.starts_with(DUPLICATE_CANDIDATE)
+                && last_error.ends_with(&format!("{base}.01")),
+            "names the holding row: {last_error}"
+        );
+        assert_eq!(
+            dotns.as_deref(),
+            Some("ABANDONED"),
+            "its label never reaches Asset Hub"
+        );
+        assert!(
+            !widevine::seen(&pool, &device.hmac).await.expect("read"),
+            "the duplicate's device record is released"
+        );
+        assert_eq!(
+            state(&pool, first).await,
+            ("ASSIGNED".to_string(), None, Some("PENDING".to_string())),
+            "the first claim is untouched"
+        );
+
+        sqlx::query("DELETE FROM username_reservations WHERE base = $1")
+            .bind(&base)
+            .execute(&pool)
+            .await
+            .expect("clean rows");
+        sqlx::query("DELETE FROM writer_lease WHERE name = $1")
+            .bind(&lease_name)
+            .execute(&pool)
+            .await
+            .expect("clean lease");
     }
 }

@@ -139,6 +139,7 @@ const ITEM_FAILED: Item = Item::event("Utility", "ItemFailed");
 // Asset Hub.
 
 const LITE_LABEL_OWNER: Item = Item::storage("DotnsGateway", "LiteLabelOwner", 1);
+const ACCOUNT_NAMES: Item = Item::storage("DotnsGateway", "AccountNames", 1);
 const DISPATCHER_ADDRESS: Item = Item::storage("DotnsGateway", "DispatcherAddress", 0);
 const REVIVE_CALL_API: Item = Item::runtime_api("ReviveApi", "call");
 
@@ -194,12 +195,13 @@ pub fn api_people(queue_enabled: bool) -> Vec<Contract> {
     contracts
 }
 
-/// `device-attestation-api` on Asset Hub: lite-label availability and the dotNS
-/// contract reads.
+/// `device-attestation-api` on Asset Hub: lite-label availability, the device
+/// name an account already holds, and the dotNS contract reads.
 pub const API_ASSET_HUB: Contract = Contract {
     chain: ASSET_HUB,
     requirements: &[
         Requirement::One(LITE_LABEL_OWNER),
+        Requirement::One(ACCOUNT_NAMES),
         Requirement::One(DISPATCHER_ADDRESS),
         Requirement::One(REVIVE_CALL_API),
     ],

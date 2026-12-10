@@ -245,6 +245,31 @@ Operational invariants an agent must respect when touching the code.
   People Chain calls (`PeopleLite.attest` / `Resources.register_lite_person`), advancing
   `RESERVED → SUBMITTING → ASSIGNED | RETRY_AFTER | FAILED_TERMINAL`. The DB row is source of truth;
   chain is reconciled to it. No service reads another service's tables.
+- **An account holds one device name, and a claim for an account that has one is answered with
+  it.** People registers a candidate once, so a second claim for the same `candidateAccountId`
+  could only fail on chain. Once the signatures verify, and before the digit and reservation checks,
+  intake looks for the candidate's live claim: a row in any status but `FAILED_TERMINAL`, whichever
+  JWT subject made it, an `ASSIGNED` one first. Found, the request gets `202` with that claim's
+  username (with `registrationOutcome: "QUEUED"` and its standing while it is queued), and stores
+  nothing new. With none in the outbox, a lite label in Asset Hub's `DotnsGateway::AccountNames`
+  for the candidate is answered the same way. The check runs again at insert, under a per-candidate
+  advisory lock taken after the per-subject one, so concurrent copies of one claim store one row.
+  And a claim that any later check refuses is answered with the account's claim if it holds one by
+  then: a first copy still being stored when the re-send was checked takes the digits, the reserved
+  name, the device's free slot and the evidence challenge, and would otherwise turn the re-send
+  away. This is what makes a re-sent claim safe: an
+  HTTP client that retries after a lost response asks for the first claim's digits, which that
+  claim now holds; answered with a `409`, an app reads "taken" and claims the next digit. The
+  candidate is matched as the client sent it: clients use the relay chain's SS58 prefix.
+  The writer enforces the same rule. `PeopleLite::AlreadyRegistered` says the candidate is
+  registered, not that this row is, so it assigns a row on it only when the chain shows the row's own
+  name owned by the candidate, fails it otherwise, and re-queues it without spending an attempt
+  when the owner read fails: a row that did land, failed, would leave its candidate registered with
+  no device name for good. It never assigns a People row while another
+  row for the same candidate is `ASSIGNED`, which covers a runtime without usernames, whose
+  "already landed" read can only see that the candidate is registered. A failed duplicate's dotNS
+  half is `ABANDONED`, so its label never reaches Asset Hub: `reserve_name` refuses a second label
+  for an account only from the gateway runtime that added `AccountAlreadyHasDeviceName`.
 - **A claim's optional full-name reservation is checked before it is accepted, because it cannot be
   dropped afterwards.** `dotns.reservedUsername` is relayed into `attest`'s `reserved_username` — the
   bare, undiscriminated *personhood* name. It is **its own name**: `attest` takes it as a separate

@@ -64,6 +64,9 @@ pub(super) enum Defer {
     /// The row's transaction ended without a verdict and the chain shows it
     /// never landed. Spends no attempt.
     Unlanded,
+    /// The chain rejected the row with a verdict that only an owner read can
+    /// tell apart from success, and the read failed. Spends no attempt.
+    Unread,
 }
 
 pub(super) trait Lane: Sized {
@@ -229,6 +232,18 @@ pub(super) fn observe_defer(
                 until = %until,
                 reason,
                 "re-queued without spending an attempt; its transaction never landed"
+            );
+        }
+        Defer::Unread => {
+            record_submit_outcome(lane, "deferred");
+            tracing::warn!(
+                lane,
+                id = r.id,
+                username = %r.full_username,
+                until = %until,
+                reason,
+                "re-queued without spending an attempt; whether it landed needs an owner \
+                 read that failed"
             );
         }
         Defer::NotYet => tracing::warn!(
