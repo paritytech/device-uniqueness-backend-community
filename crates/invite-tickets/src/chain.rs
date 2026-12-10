@@ -4,8 +4,8 @@
 use anyhow::Context as _;
 use chain_client::WriterSigner;
 use chain_types::contract::{
-    all_checks, storage_key_takes, storage_value_reads_as, Contract, Item, Requirement,
-    ACCOUNT_TYPES, PEOPLE_SIGNING,
+    all_checks, storage_key_takes, storage_value_reads_as, Contract, ContractError, Item,
+    Requirement, ACCOUNT_TYPES, PEOPLE_SIGNING,
 };
 use chain_types::{PeopleConfig, PeopleExtrinsicParamsBuilder};
 use subxt::dynamic::Value;
@@ -132,13 +132,26 @@ pub fn contracts(dims: &[Dim]) -> Vec<Contract> {
 /// a chain the role refuses to boot rather than serve claims nobody can use.
 pub const API: Contract = PROOF_OF_INK;
 
+/// Why [`check_api`] did not pass a People runtime.
+#[derive(Debug, thiserror::Error)]
+pub enum ApiCheckError {
+    /// The runtime could not be read, so whether it meets [`API`] is unknown.
+    #[error("reading the People runtime")]
+    Unreadable(#[source] subxt::error::OnlineClientAtBlockError),
+    /// The runtime answered and lacks [`API`]: its tickets cannot be redeemed.
+    #[error(transparent)]
+    Contract(#[from] ContractError),
+}
+
 /// Refuse a People runtime, as `client` sees it now, that lacks [`API`], naming
-/// every item that failed.
-pub async fn check_api(client: &OnlineClient<PeopleConfig>) -> anyhow::Result<()> {
+/// every item that failed. A runtime that cannot be read is
+/// [`ApiCheckError::Unreadable`], kept apart so a caller can tell "unknown"
+/// from "refused".
+pub async fn check_api(client: &OnlineClient<PeopleConfig>) -> Result<(), ApiCheckError> {
     let at = client
         .at_current_block()
         .await
-        .context("reading the People runtime")?;
+        .map_err(ApiCheckError::Unreadable)?;
     chain_types::contract::check_all(at.metadata_ref(), &[API])?;
     Ok(())
 }
@@ -334,11 +347,12 @@ mod tests {
             let has_invites = fixture.metadata().pallet_by_name("ProofOfInk").is_some();
             match check_api(&client).await {
                 Ok(()) => assert!(has_invites, "{fixture:?} boots without ProofOfInk"),
-                Err(error) => {
+                Err(ApiCheckError::Contract(error)) => {
                     assert!(!has_invites, "{fixture:?}: {error:#}");
                     assert!(format!("{error:#}").contains("ProofOfInk"), "{error:#}");
                     refused += 1;
                 }
+                Err(error) => panic!("{fixture:?}: {error:#}"),
             }
         }
         assert!(refused > 0, "no recorded runtime lacks ProofOfInk");

@@ -81,14 +81,17 @@ polkadot-test. Without it the indexer refuses to boot.
     start there through their chain contracts, where before the roles did not
     exist.
   - `invite-tickets-api` requires `PEOPLE_RPC_URL`. It reads the People
-    runtime once at boot and refuses one without `ProofOfInk`, whose tickets
-    could not be redeemed; it still never reads the chain while serving.
+    runtime once at boot and refuses one that answers without `ProofOfInk`,
+    whose tickets could not be redeemed; when the RPC cannot be reached it
+    starts with a warning, so an RPC outage does not stop claims. It still
+    never reads the chain while serving.
     `all-in-one` runs the same check when it mounts invite-tickets.
   - `GET /api/v1/version` reports as `network` the `spec_name` of the People
     runtime the process is connected to (`next-people-paseo`,
     `people-polkadot`), read once at boot, instead of `testnet` or `polkadot`.
-    It is `null` on roles with no People connection (`username-indexer`,
-    `turn-api`, `notify-relay`) and when the chain could not be read at boot.
+    The roles that report it are `device-attestation-api`,
+    `invite-tickets-api` and `all-in-one`; every other role reports `null`, as
+    these do when the chain could not be read at boot.
   - Release images: one image per release, tagged `<tag>`. For this release
     the same image is also tagged `<tag>-testnet` and `<tag>-polkadot`, so a
     deployment pinned to the old names keeps pulling; those names will be

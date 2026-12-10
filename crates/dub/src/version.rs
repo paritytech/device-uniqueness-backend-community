@@ -16,7 +16,7 @@ use subxt::OnlineClient;
 use utoipa::{OpenApi, ToSchema};
 
 /// The `spec_name` of the People runtime a role is connected to, read once at
-/// boot by [`network`]; `None` for a role with no People connection. A runtime
+/// boot by [`network`]; `None` for a role that does not report one. A runtime
 /// upgrade keeps its `spec_name`, so there is nothing to refresh.
 pub type Network = Option<String>;
 
@@ -50,8 +50,9 @@ pub struct BuildInfo {
     commit: Option<&'static str>,
     /// `spec_name` of the People runtime this process is connected to, read
     /// once when it boots: `next-people-paseo` or `people-polkadot` today.
-    /// `null` for a role with no People connection, or when the chain could not
-    /// be read at boot.
+    /// Reported by `device-attestation-api`, `invite-tickets-api` and
+    /// `all-in-one`; `null` on every other role, and when the chain could not be
+    /// read at boot.
     #[schema(required = true)]
     network: Option<String>,
 }

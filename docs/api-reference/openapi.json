@@ -1998,7 +1998,7 @@
               "string",
               "null"
             ],
-            "description": "`spec_name` of the People runtime this process is connected to, read\nonce when it boots: `next-people-paseo` or `people-polkadot` today.\n`null` for a role with no People connection, or when the chain could not\nbe read at boot."
+            "description": "`spec_name` of the People runtime this process is connected to, read\nonce when it boots: `next-people-paseo` or `people-polkadot` today.\nReported by `device-attestation-api`, `invite-tickets-api` and\n`all-in-one`; `null` on every other role, and when the chain could not be\nread at boot."
           }
         }
       }

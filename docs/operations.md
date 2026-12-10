@@ -180,6 +180,8 @@ nothing to choose at build time.
   `ProofOfInk` to start the three invite-tickets services. Leave it empty on
   polkadot-test: `invite-tickets-pool` and `invite-tickets-api` check their
   chain at connect and refuse to start against a runtime without `ProofOfInk`.
+  `invite-tickets-api` starts with a warning when its RPC cannot be reached,
+  since it serves claims from its database alone.
 - **A runtime the build does not fit.** Each role checks at connect that the
   runtime has every item it uses, and refuses to start naming each one that is
   missing or changed shape. That, not a build flag, is what stops a role on the
@@ -1185,7 +1187,7 @@ you expect.
 | Every extrinsic failing with `Transaction has a bad signature`, nonce back at 0, on every pass | The chain was reset: the process still holds the old genesis hash, captured when its client connected. The writer defers these rows rather than failing them, so nothing is lost, but nothing lands either. **Restart the service** — reconnecting alone does not re-read it. Then re-check the [chain prerequisites](#chain-prerequisites). |
 | Writer exits at boot | Bad `CHAIN_WRITER_SIGNER_SURI`, or Postgres unreachable. |
 | `device-attestation-api` never healthy | It blocks on the People Chain RPC at startup. Check connectivity to `PEOPLE_RPC_URL`. |
-| `invite-tickets-api` exits at boot naming `ProofOfInk` | Its `PEOPLE_RPC_URL` names a runtime without `ProofOfInk` (polkadot-test), where its tickets cannot be redeemed. Disable the invite-tickets workloads there. It also blocks on that RPC at startup, as `device-attestation-api` does. |
+| `invite-tickets-api` exits at boot naming `ProofOfInk` | Its `PEOPLE_RPC_URL` names a runtime without `ProofOfInk` (polkadot-test), where its tickets cannot be redeemed. Disable the invite-tickets workloads there. An unreachable RPC does not stop it: it waits up to 10 s, logs `People runtime unreachable; starting without the ProofOfInk check` and serves, with `network: null` on `/api/v1/version`. |
 | `username-indexer` never healthy | Check its Postgres, its RPC, and its bootstrap logs. |
 | Search fails while device-attestation routes work | Check the indexer's logs and its edge route; for a direct `readyz`, layer the debug overlay and curl `127.0.0.1:8081`. |
 | A just-registered username is not in search results | With `SPECULATIVE_INDEXING_ENABLED` on (the default) the expected gap is about one block after the registration is *authored*, not after it is finalized. Check `dub_indexer_checkpoint_lag_blocks` first: a climbing lag means the projection is genuinely behind (a restart backlog is replayed block by block). A **flat, near-zero lag** means the indexer is caught up and the row is being withheld downstream — search hides accounts whose `identifier_key` predates chat-spec RFC-0004, so a client that sets that key in a later transaction than the one registering the username is invisible until it lands. |
