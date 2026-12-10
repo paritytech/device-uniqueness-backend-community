@@ -224,7 +224,9 @@ excluded:
       Parity's deployment and image-promotion pipelines. All run on internal
       `parity-int-*` runners that a public repository cannot reach.
   - path: .github/CODEOWNERS
-    reason: Personal GitHub handles; ownership is set through repository settings instead.
+    reason: >-
+      Personal GitHub handles. Reinstated afterwards with a team owner only
+      (@paritytech/host-sdk-team), which names no individual.
   - path: scripts/verify_helm_render.sh, verify_route_parity_live.sh, lib/merged_topology_routes.py
     reason: Chart-only gates with nothing left to check once helm/ is gone.
   - path: .claude/
