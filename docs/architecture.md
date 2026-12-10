@@ -284,7 +284,11 @@ Operational invariants an agent must respect when touching the code.
   refuses a second label for an account only from the gateway runtime that added
   `AccountAlreadyHasDeviceName`. When a row is assigned while another is `ASSIGNED` for the same
   account, only one dotNS half stays open: the other row's, if its name is already `RESERVED` or
-  `SUBMITTING` (a name on Asset Hub cannot be taken back), otherwise the assigned row's own.
+  `SUBMITTING` (a name on Asset Hub cannot be taken back), otherwise the assigned row's own. The
+  dotNS lane applies the same rule before every claim, whoever assigned the rows: an open half
+  whose account has another `ASSIGNED` row that is reserved, in flight, or open and stored first is
+  `ABANDONED` instead of submitted, so a duplicate a writer before this rule assigns during a
+  rolling deploy still never reaches `reserve_name`.
 - **A claim's optional full-name reservation is checked before it is accepted, because it cannot be
   dropped afterwards.** `dotns.reservedUsername` is relayed into `attest`'s `reserved_username` — the
   bare, undiscriminated *personhood* name. It is **its own name**: `attest` takes it as a separate

@@ -134,7 +134,9 @@ polkadot-test. Without it the indexer refuses to boot.
     claim, still being stored when the re-send was checked, is what took them.
   - With no claim in the outbox, a device name in Asset Hub's
     `DotnsGateway::AccountNames` for the candidate is answered the same way.
-    `device-attestation-api` now requires that storage entry on Asset Hub.
+    `device-attestation-api` now requires that storage entry on Asset Hub,
+    keyed by account and with the `lite.label` bytes it reads, so a runtime
+    that reshapes it is refused at boot rather than failing each claim.
   - The account is matched by its 32 bytes, whatever SS58 prefix the client
     spelled it with: the same account under two prefixes is one account.
   - An `ASSIGNED` claim whose dotNS half ended `FAILED_TERMINAL`, `EXPIRED` or
@@ -156,7 +158,10 @@ polkadot-test. Without it the indexer refuses to boot.
     duplicate the old writer left `ASSIGNED`, so it is never submitted: a row
     whose account already has an `ASSIGNED` row that is reserved, in flight, or
     open and stored first gets `dotns_status = 'ABANDONED'`. An older row whose
-    dotNS half is dead never closes another's. Migration `0015` adds the
+    dotNS half is dead never closes another's. The dotNS lane applies the same
+    rule before every claim, so a duplicate a writer of the previous release
+    assigns after the migration ran (during a rolling deploy) is closed too,
+    with a `closed dotNS halves of duplicate claims` warning. Migration `0015` adds the
     generated `candidate_key` column (and the `ss58_account_key` function it is
     derived with) and an index on it for the per-candidate reads; it rewrites
     `username_reservations` once.

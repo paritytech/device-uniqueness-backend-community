@@ -598,6 +598,35 @@ pub async fn settle_duplicate_dotns(
     Ok(others)
 }
 
+/// Close every open dotNS half that would put a second device name on Asset
+/// Hub; the dotNS lane runs it before each claim. Returns how many it closed.
+///
+/// Migration `0016` applies the same rule once, at deploy. A writer of the
+/// previous release still running then can assign another duplicate after it,
+/// so the lane keeps enforcing it: no half reaches `reserve_name` while
+/// another `ASSIGNED` row for its account holds the account's name on Asset
+/// Hub or can still put it there. That is a row whose dotNS half is
+/// `RESERVED` or `SUBMITTING`, or open too and stored first: People registers
+/// a candidate once, and the first claim is the one that registration belongs
+/// to. A row whose own half is dead or absent never closes another's, since it
+/// will never put a name on Asset Hub. Closed halves are `ABANDONED`.
+pub async fn abandon_duplicate_dotns(pool: &PgPool) -> Result<u64, sqlx::Error> {
+    let done = sqlx::query(&format!(
+        "UPDATE username_reservations AS r SET {ABANDON_DUPLICATE_DOTNS} \
+         WHERE r.status = 'ASSIGNED' AND r.dotns_status IN {DOTNS_OPEN_STATES} \
+           AND EXISTS ( \
+               SELECT 1 FROM username_reservations AS o \
+               WHERE o.candidate_key = r.candidate_key AND o.id <> r.id \
+                 AND o.status = 'ASSIGNED' \
+                 AND (o.dotns_status IN {DOTNS_HELD_STATES} \
+                      OR (o.dotns_status IN {DOTNS_OPEN_STATES} \
+                          AND (o.created_at, o.id) < (r.created_at, r.id))))"
+    ))
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected())
+}
+
 pub async fn insert<'e, E>(executor: E, r: &NewReservation) -> Result<i64, InsertError>
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,

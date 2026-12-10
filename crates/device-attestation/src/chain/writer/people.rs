@@ -942,4 +942,40 @@ mod duplicate_guard_live {
         );
         setup.clean().await;
     }
+
+    /// A writer of the previous release, still running after migration 0016,
+    /// assigns a duplicate without closing its dotNS half: the dotNS lane
+    /// closes it when it claims, and reserves only the first row's name.
+    #[tokio::test]
+    #[ignore = "requires Postgres; set DEVICE_ATTESTATION_TEST_DATABASE_URL and run with --ignored"]
+    async fn the_dotns_lane_closes_a_duplicate_assigned_after_the_migration() {
+        use super::super::dotns::Dotns;
+
+        let setup = Setup::new("late").await;
+        let (first, second) = (setup.first.0, setup.second.0);
+        sqlx::query("UPDATE username_reservations SET status = 'ASSIGNED' WHERE id = ANY($1)")
+            .bind([first, second])
+            .execute(&setup.pool)
+            .await
+            .expect("both rows assigned, as the old writer left them");
+
+        let claimed: Vec<i64> = Dotns::claim(&setup.pool, 1000)
+            .await
+            .expect("claim")
+            .iter()
+            .map(|r| r.id)
+            .collect();
+        assert!(claimed.contains(&first), "the first row's name is reserved");
+        assert!(!claimed.contains(&second), "the duplicate is not claimed");
+        assert_eq!(
+            state(&setup.pool, first).await.2.as_deref(),
+            Some("PENDING")
+        );
+        assert_eq!(
+            state(&setup.pool, second).await.2.as_deref(),
+            Some("ABANDONED"),
+            "the duplicate's label never reaches Asset Hub"
+        );
+        setup.clean().await;
+    }
 }
