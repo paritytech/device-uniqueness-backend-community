@@ -101,6 +101,23 @@ impl DotnsStatus {
         DotnsStatus::Abandoned,
     ];
 
+    /// The status a stored `dotns_status` string names.
+    #[must_use]
+    pub fn parse(stored: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|status| status.as_str() == stored)
+    }
+
+    /// Whether the dotNS half ended without putting its name on Asset Hub.
+    #[must_use]
+    pub const fn is_dead(self) -> bool {
+        matches!(
+            self,
+            DotnsStatus::FailedTerminal | DotnsStatus::Expired | DotnsStatus::Abandoned
+        )
+    }
+
     /// The stored `dotns_status` string.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -254,8 +271,7 @@ where
             .execute(&mut *tx)
             .await?;
     }
-    lock_candidate(&mut *tx, &r.candidate_account_id).await?;
-    if let Some(live) = live_claim_of(&mut *tx, &r.candidate_account_id).await? {
+    if let Some(live) = locked_live_claim(&mut tx, &r.candidate_account_id).await? {
         return Err(InsertError::CandidateHasClaim(live));
     }
     if let Some(max_open) = max_open {
@@ -293,13 +309,31 @@ where
 }
 
 /// Advisory-lock class for [`lock_candidate`]. The second key is
-/// `hashtext(candidate_account_id)`.
+/// `hashtext` of the candidate's [key](CANDIDATE_KEY).
 const CANDIDATE_LOCK_CLASS: i32 = 0x0DB0_0CA0;
+
+/// SQL for the account a candidate string names, as `candidate_key` stores it:
+/// `0x` and the account's 32 bytes in hex, whatever SS58 prefix the client
+/// encoded it with (migration `0015`). Binds the candidate as `$1`.
+const CANDIDATE_KEY: &str = "COALESCE(ss58_account_key($1), $1)";
+
+/// The dotNS states in which a row holds its account's name on Asset Hub or
+/// can still put it there.
+const DOTNS_LIVE_STATES: &str = "('PENDING', 'RETRY_AFTER', 'SUBMITTING', 'RESERVED')";
+
+/// The dotNS states in which a row's name is on Asset Hub or on its way:
+/// a duplicate's name there cannot be taken back.
+const DOTNS_HELD_STATES: &str = "('RESERVED', 'SUBMITTING')";
+
+/// The terminal dotNS states that never put a name on Asset Hub
+/// ([`DotnsStatus::is_dead`]).
+const DOTNS_DEAD_STATES: &str = "('FAILED_TERMINAL', 'EXPIRED', 'ABANDONED')";
 
 /// Serialize claims for one candidate account until the caller's transaction
 /// ends, so a [`live_claim_of`] read and the insert it guards cannot interleave
 /// with another claim for the same candidate. Claims for different candidates
-/// never wait on each other.
+/// never wait on each other. Keyed by the account, not its spelling: the same
+/// account under two SS58 prefixes takes the same lock.
 pub async fn lock_candidate<'e, E>(
     executor: E,
     candidate_account_id: &str,
@@ -307,12 +341,25 @@ pub async fn lock_candidate<'e, E>(
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
-    sqlx::query("SELECT pg_advisory_xact_lock($1, hashtext($2))")
-        .bind(CANDIDATE_LOCK_CLASS)
-        .bind(candidate_account_id)
-        .execute(executor)
-        .await?;
+    sqlx::query(&format!(
+        "SELECT pg_advisory_xact_lock($2, hashtext({CANDIDATE_KEY}))"
+    ))
+    .bind(candidate_account_id)
+    .bind(CANDIDATE_LOCK_CLASS)
+    .execute(executor)
+    .await?;
     Ok(())
+}
+
+/// [`lock_candidate`], then [`live_claim_of`], in the caller's transaction: the
+/// check every insert path runs before it stores a claim, so the read and the
+/// insert after it cannot interleave with another claim for the account.
+pub async fn locked_live_claim(
+    tx: &mut sqlx::PgConnection,
+    candidate_account_id: &str,
+) -> Result<Option<LiveClaim>, sqlx::Error> {
+    lock_candidate(&mut *tx, candidate_account_id).await?;
+    live_claim_of(&mut *tx, candidate_account_id).await
 }
 
 /// A claim the outbox holds for a candidate account, as intake reports it back.
@@ -325,17 +372,34 @@ pub struct LiveClaim {
     pub status: Status,
     /// The row's queue priority group, read while it is `QUEUED`.
     pub queue_group: i32,
+    /// The row's dotNS half: `None` for a claim that carried no `dotns` block.
+    pub dotns_status: Option<DotnsStatus>,
+}
+
+impl LiveClaim {
+    /// Whether this is an `ASSIGNED` claim whose dotNS half ended without
+    /// putting its name on Asset Hub, so a fresh reservation signature for the
+    /// same name can [re-arm](rearm_dotns) it.
+    #[must_use]
+    pub fn dotns_dead(&self) -> bool {
+        self.status == Status::Assigned && self.dotns_status.is_some_and(DotnsStatus::is_dead)
+    }
 }
 
 /// The claim `candidate_account_id` already holds: a row in any status but
 /// `FAILED_TERMINAL`, so one that landed or can still land. An `ASSIGNED` row
-/// wins over an open one, then the oldest.
+/// whose name is on Asset Hub or can still get there wins, then any other
+/// `ASSIGNED` row, then an open one; the oldest first within each.
 ///
 /// One device name per account: People registers a candidate once, so every
 /// further claim for it could only fail on chain, or, before the writer
 /// stopped reading `PeopleLite::AlreadyRegistered` as landed, put a second
-/// name on Asset Hub. The candidate is matched as stored: every client
-/// encodes it with the relay chain's SS58 prefix.
+/// name on Asset Hub. The candidate is matched by its account, whatever SS58
+/// prefix either side spelled it with.
+///
+/// An `ASSIGNED` claim whose dotNS half is dead still answers for the account:
+/// its People registration is permanent. The way back to a name on Asset Hub
+/// is [`rearm_dotns`], not a second claim.
 pub async fn live_claim_of<'e, E>(
     executor: E,
     candidate_account_id: &str,
@@ -343,12 +407,13 @@ pub async fn live_claim_of<'e, E>(
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
-    let row = sqlx::query(
-        "SELECT id, base, digits, full_username, status, queue_group \
+    let row = sqlx::query(&format!(
+        "SELECT id, base, digits, full_username, status, queue_group, dotns_status \
          FROM username_reservations \
-         WHERE candidate_account_id = $1 AND status <> 'FAILED_TERMINAL' \
-         ORDER BY (status = 'ASSIGNED') DESC, created_at ASC, id ASC LIMIT 1",
-    )
+         WHERE candidate_key = {CANDIDATE_KEY} AND status <> 'FAILED_TERMINAL' \
+         ORDER BY (status = 'ASSIGNED' AND dotns_status IN {DOTNS_LIVE_STATES}) DESC, \
+                  (status = 'ASSIGNED') DESC, created_at ASC, id ASC LIMIT 1"
+    ))
     .bind(candidate_account_id)
     .fetch_optional(executor)
     .await?;
@@ -356,10 +421,11 @@ where
         return Ok(None);
     };
     let status: String = row.try_get("status")?;
-    let status = Status::parse(&status).ok_or_else(|| sqlx::Error::ColumnDecode {
-        index: "status".to_string(),
-        source: format!("unknown status {status:?}").into(),
-    })?;
+    let status = Status::parse(&status).ok_or_else(|| unknown("status", &status))?;
+    let dotns_status: Option<String> = row.try_get("dotns_status")?;
+    let dotns_status = dotns_status
+        .map(|stored| DotnsStatus::parse(&stored).ok_or_else(|| unknown("dotns_status", &stored)))
+        .transpose()?;
     Ok(Some(LiveClaim {
         id: row.try_get("id")?,
         base: row.try_get("base")?,
@@ -367,17 +433,92 @@ where
         full_username: row.try_get("full_username")?,
         status,
         queue_group: row.try_get("queue_group")?,
+        dotns_status,
     }))
 }
 
-/// The username of a row other than `id` that is `ASSIGNED` to
-/// `candidate_account_id`, if any.
+/// The decode error for a stored state string no variant names.
+fn unknown(column: &str, stored: &str) -> sqlx::Error {
+    sqlx::Error::ColumnDecode {
+        index: column.to_string(),
+        source: format!("unknown {column} {stored:?}").into(),
+    }
+}
+
+/// A fresh dotNS reservation signature for a claim's own name.
+pub struct DotnsRearm<'a> {
+    /// The base the signature covers; must be the row's.
+    pub base: &'a str,
+    /// The identifier key the signature covers; must be the row's.
+    pub identifier_key: &'a [u8],
+    /// The reserved personhood name the signature covers; must be the row's.
+    pub reserved_username: Option<&'a str>,
+    pub signature: &'a [u8],
+    pub signed_at: i64,
+}
+
+/// Re-open row `id`'s dead dotNS half with a fresh reservation signature, so
+/// the dotNS lane reserves the row's own name again. `Ok(true)` when it did.
 ///
-/// The writer reads it before it assigns a People row from anything but the
-/// row's own successful submission. On a runtime that keeps no usernames, what
-/// the chain shows is only that the candidate is registered, not under which
-/// row; and `PeopleLite::AlreadyRegistered` says the same. A candidate that
-/// another row already holds is that row's, so this one is a duplicate.
+/// One device name per account, and the same one on both chains: an account
+/// whose People registration landed but whose dotNS half ended
+/// `FAILED_TERMINAL`, `EXPIRED` or `ABANDONED` has no name on Asset Hub, and a
+/// second claim could only register a *different* name there. So intake
+/// re-arms the existing row instead, and only when:
+///
+/// - the row is `ASSIGNED` and its dotNS half is dead;
+/// - the signature covers exactly what the row's reservation does (its base,
+///   identifier key and reserved name), so the lane's offline gate can verify
+///   it against the row;
+/// - it is newer than the row's stored one, so a replayed request re-arms
+///   nothing;
+/// - no other `ASSIGNED` row for the account holds a live dotNS half, which
+///   would make this a second name.
+///
+/// The attempt counter, transaction hash and error are cleared: the lane
+/// treats it as a new reservation.
+pub async fn rearm_dotns<'e, E>(
+    executor: E,
+    id: i64,
+    rearm: &DotnsRearm<'_>,
+) -> Result<bool, sqlx::Error>
+where
+    E: sqlx::Executor<'e, Database = sqlx::Postgres>,
+{
+    let done = sqlx::query(&format!(
+        "UPDATE username_reservations AS r \
+         SET dotns_status = 'PENDING', dotns_signature = $5, dotns_signed_at = $6, \
+             dotns_attempt = 0, dotns_tx_hash = NULL, dotns_last_error = NULL, \
+             dotns_not_before = NULL, updated_at = now() \
+         WHERE r.id = $1 AND r.status = 'ASSIGNED' \
+           AND r.dotns_status IN {DOTNS_DEAD_STATES} \
+           AND r.base = $2 AND r.identifier_key = $3 \
+           AND r.reserved_username IS NOT DISTINCT FROM $4 \
+           AND (r.dotns_signed_at IS NULL OR r.dotns_signed_at < $6) \
+           AND NOT EXISTS ( \
+               SELECT 1 FROM username_reservations AS o \
+               WHERE o.candidate_key = r.candidate_key AND o.id <> r.id \
+                 AND o.status = 'ASSIGNED' AND o.dotns_status IN {DOTNS_LIVE_STATES})"
+    ))
+    .bind(id)
+    .bind(rearm.base)
+    .bind(rearm.identifier_key)
+    .bind(rearm.reserved_username)
+    .bind(rearm.signature)
+    .bind(rearm.signed_at)
+    .execute(executor)
+    .await?;
+    Ok(done.rows_affected() == 1)
+}
+
+/// The username of a row other than `id` that is `ASSIGNED` to
+/// `candidate_account_id`'s account, if any.
+///
+/// The writer reads it before it assigns a People row on a runtime that keeps
+/// no usernames. There, what the chain shows is only that the candidate is
+/// registered, not under which row; and `PeopleLite::AlreadyRegistered` says
+/// the same. A candidate that another row already holds is that row's, so this
+/// one is a duplicate.
 pub async fn other_assigned_name<'e, E>(
     executor: E,
     candidate_account_id: &str,
@@ -386,15 +527,75 @@ pub async fn other_assigned_name<'e, E>(
 where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
-    sqlx::query_scalar(
+    sqlx::query_scalar(&format!(
         "SELECT full_username FROM username_reservations \
-         WHERE candidate_account_id = $1 AND status = 'ASSIGNED' AND id <> $2 \
-         ORDER BY created_at ASC, id ASC LIMIT 1",
-    )
+         WHERE candidate_key = {CANDIDATE_KEY} AND status = 'ASSIGNED' AND id <> $2 \
+         ORDER BY created_at ASC, id ASC LIMIT 1"
+    ))
     .bind(candidate_account_id)
     .bind(id)
     .fetch_optional(executor)
     .await
+}
+
+/// What [`settle_duplicate_dotns`] writes on a dotNS half it closes.
+const ABANDON_DUPLICATE_DOTNS: &str = "dotns_status = 'ABANDONED', \
+     dotns_last_error = 'duplicate claim: the candidate already holds a device name; \
+     dotNS reservation never attempted', \
+     dotns_not_before = NULL, updated_at = now()";
+
+/// Keep one name per account on Asset Hub once row `id` is `ASSIGNED` from the
+/// chain's own evidence that it holds the account's People registration.
+///
+/// Another row for the account can be `ASSIGNED` too: a writer before this
+/// release read `PeopleLite::AlreadyRegistered` as landed. Its People status is
+/// wrong, but its dotNS half would still put a second name on Asset Hub. So,
+/// in the caller's transaction:
+///
+/// - when another `ASSIGNED` row's dotNS half is `RESERVED` or `SUBMITTING`,
+///   the account has (or is getting) that name on Asset Hub, which this
+///   backend cannot take back, so row `id`'s open half is closed;
+/// - otherwise, while row `id`'s own half is open, every other `ASSIGNED`
+///   row's open half is closed, and row `id`'s name, the one People holds, is
+///   the one reserved. A row `id` whose half is dead or absent closes nothing:
+///   it will never put a name on Asset Hub.
+///
+/// Closed halves are `ABANDONED`. Returns how many it closed.
+pub async fn settle_duplicate_dotns(
+    tx: &mut sqlx::PgConnection,
+    id: i64,
+) -> Result<u64, sqlx::Error> {
+    let own = sqlx::query(&format!(
+        "UPDATE username_reservations AS r SET {ABANDON_DUPLICATE_DOTNS} \
+         WHERE r.id = $1 AND r.dotns_status IN {DOTNS_OPEN_STATES} \
+           AND EXISTS ( \
+               SELECT 1 FROM username_reservations AS o \
+               WHERE o.candidate_key = r.candidate_key AND o.id <> r.id \
+                 AND o.status = 'ASSIGNED' AND o.dotns_status IN {DOTNS_HELD_STATES})"
+    ))
+    .bind(id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if own > 0 {
+        return Ok(own);
+    }
+    let others = sqlx::query(&format!(
+        "UPDATE username_reservations AS o SET {ABANDON_DUPLICATE_DOTNS} \
+         FROM username_reservations AS r \
+         WHERE r.id = $1 AND r.dotns_status IN {DOTNS_OPEN_STATES} \
+           AND o.candidate_key = r.candidate_key AND o.id <> r.id \
+           AND o.status = 'ASSIGNED' AND o.dotns_status IN {DOTNS_OPEN_STATES} \
+           AND NOT EXISTS ( \
+               SELECT 1 FROM username_reservations AS h \
+               WHERE h.candidate_key = r.candidate_key AND h.id <> r.id \
+                 AND h.status = 'ASSIGNED' AND h.dotns_status IN {DOTNS_HELD_STATES})"
+    ))
+    .bind(id)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    Ok(others)
 }
 
 pub async fn insert<'e, E>(executor: E, r: &NewReservation) -> Result<i64, InsertError>
@@ -1075,6 +1276,26 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_dotns_state_is_live_or_dead_in_sql_as_in_rust() {
+        let quoted = |status: DotnsStatus| format!("'{}'", status.as_str());
+        for status in DotnsStatus::ALL {
+            let (live, dead) = (
+                DOTNS_LIVE_STATES.contains(&quoted(status)),
+                DOTNS_DEAD_STATES.contains(&quoted(status)),
+            );
+            assert!(live != dead, "{status:?} must be in exactly one list");
+            assert_eq!(dead, status.is_dead(), "{status:?}");
+        }
+        for list in [DOTNS_OPEN_STATES, DOTNS_HELD_STATES] {
+            for status in DotnsStatus::ALL {
+                if list.contains(&quoted(status)) {
+                    assert!(!status.is_dead(), "{status:?} in {list} is live");
+                }
+            }
+        }
+    }
 
     /// A status holding `rows` rows, of no particular age.
     fn holding(rows: i64) -> StatusDepth {

@@ -249,6 +249,7 @@ impl Lane for Dotns {
         r: &Reservation,
         outcome: Outcome<'_>,
         fence: Option<&str>,
+        _ctx: Option<Window>,
     ) -> Result<(), WriterError> {
         use outbox::DotnsStatus as S;
         let (status, retry, err, op) = match outcome {

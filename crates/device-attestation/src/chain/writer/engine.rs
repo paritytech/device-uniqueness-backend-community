@@ -205,6 +205,11 @@ pub(super) struct Drain<L: Lane> {
     /// write requires the row to still be `SUBMITTING` with this transaction,
     /// so a late result never overwrites a row that has moved on.
     pub(super) fence: Option<String>,
+    /// The lane context last read from the chain, handed to every
+    /// [`Lane::record`]: the People lane's runtime shape says whether its
+    /// "already landed" reads can tell one row's registration from another's.
+    /// Read by every pass and every reconcile before they record a landing.
+    ctx: Option<L::Ctx>,
     lane: PhantomData<L>,
 }
 
@@ -219,6 +224,7 @@ impl<L: Lane> Drain<L> {
             settled: AtomicBool::new(false),
             pipe: L::Pipe::default(),
             fence: None,
+            ctx: None,
             lane: PhantomData,
         }
     }
@@ -332,7 +338,15 @@ impl<L: Lane> Drain<L> {
             Outcome::Failed(_) | Outcome::Expired(_) => (false, true),
             Outcome::Retry(_) | Outcome::Park(_) | Outcome::Defer { .. } => (false, false),
         };
-        L::record(cx.pool, cx.guard, r, outcome, self.fence.as_deref()).await?;
+        L::record(
+            cx.pool,
+            cx.guard,
+            r,
+            outcome,
+            self.fence.as_deref(),
+            self.ctx,
+        )
+        .await?;
         if landed {
             self.landed.store(true, Ordering::Relaxed);
         }
@@ -376,6 +390,7 @@ impl<L: Lane> Drain<L> {
                 return Ok(true);
             }
         };
+        self.ctx = Some(ctx);
         // The set was claimed at the size in use before this pass read the
         // chain's cap. Rows past the cap are only read, never touched, so they
         // stay due for the next pass.
@@ -791,6 +806,15 @@ impl<L: Lane> Drain<L> {
         if parsed.is_empty() {
             return Ok(());
         }
+        // What the reads below show depends on the runtime, and so does what
+        // recording them may conclude. Unread, nothing is recorded: the rows
+        // stay `SUBMITTING` and the reconcile runs again on the next pass.
+        self.ctx = Some(
+            self.link
+                .ctx(chain)
+                .await
+                .map_err(|e| e.context("reading the lane context to reconcile"))?,
+        );
 
         let mut unread = 0usize;
         for chunk in parsed.chunks(RECONCILE_READ_CHUNK) {

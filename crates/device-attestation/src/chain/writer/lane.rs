@@ -120,12 +120,15 @@ pub(super) trait Lane: Sized {
 
     /// Write `outcome` on `r`. With `fence`, only while the row is still
     /// `SUBMITTING` with that transaction; a row that moved on is skipped.
+    /// `ctx` is the lane context the outcome was reached under, when one was
+    /// read.
     async fn record(
         pool: &PgPool,
         guard: &Guard,
         r: &Reservation,
         outcome: Outcome<'_>,
         fence: Option<&str>,
+        ctx: Option<Self::Ctx>,
     ) -> Result<(), WriterError>;
 
     /// One pass. By default the sequential pass: one claimed set, submitted

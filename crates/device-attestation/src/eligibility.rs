@@ -117,8 +117,7 @@ pub async fn redeem_and_reserve(
     new: &NewReservation,
 ) -> Result<i64, RedeemError> {
     let mut tx = pool.begin().await?;
-    outbox::lock_candidate(&mut *tx, &new.candidate_account_id).await?;
-    if let Some(live) = outbox::live_claim_of(&mut *tx, &new.candidate_account_id).await? {
+    if let Some(live) = outbox::locked_live_claim(&mut tx, &new.candidate_account_id).await? {
         return Err(RedeemError::CandidateHasClaim(live));
     }
     let burned = sqlx::query(

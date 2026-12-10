@@ -249,7 +249,8 @@ Operational invariants an agent must respect when touching the code.
   it.** People registers a candidate once, so a second claim for the same `candidateAccountId`
   could only fail on chain. Once the signatures verify, and before the digit and reservation checks,
   intake looks for the candidate's live claim: a row in any status but `FAILED_TERMINAL`, whichever
-  JWT subject made it, an `ASSIGNED` one first. Found, the request gets `202` with that claim's
+  JWT subject made it. An `ASSIGNED` one whose name is on Asset Hub or can still get there comes
+  first, then any other `ASSIGNED` one, then an open one. Found, the request gets `202` with that claim's
   username (with `registrationOutcome: "QUEUED"` and its standing while it is queued), and stores
   nothing new. With none in the outbox, a lite label in Asset Hub's `DotnsGateway::AccountNames`
   for the candidate is answered the same way. The check runs again at insert, under a per-candidate
@@ -260,16 +261,30 @@ Operational invariants an agent must respect when touching the code.
   away. This is what makes a re-sent claim safe: an
   HTTP client that retries after a lost response asks for the first claim's digits, which that
   claim now holds; answered with a `409`, an app reads "taken" and claims the next digit. The
-  candidate is matched as the client sent it: clients use the relay chain's SS58 prefix.
+  candidate is matched by its account, not its spelling: SS58 spells one account differently under
+  each network prefix and intake accepts any, so the lookup, the lock and the index use
+  `candidate_key`, the account's 32 bytes as hex, which the database derives from
+  `candidate_account_id` (`ss58_account_key`).
+  An `ASSIGNED` claim whose dotNS half died (`FAILED_TERMINAL`, `EXPIRED`, `ABANDONED`) still
+  answers for the account, because its People registration is permanent; what is missing is its
+  name on Asset Hub, and a second claim could only reserve a different one. So a request for the
+  same base, identifier key and reserved name that carries a newer `dotns` signature re-opens that
+  row's dotNS half (`PENDING`, attempts reset) instead, unless another `ASSIGNED` row for the
+  account holds a live dotNS half. Either way it is answered with the name.
   The writer enforces the same rule. `PeopleLite::AlreadyRegistered` says the candidate is
   registered, not that this row is, so it assigns a row on it only when the chain shows the row's own
   name owned by the candidate, fails it otherwise, and re-queues it without spending an attempt
   when the owner read fails: a row that did land, failed, would leave its candidate registered with
-  no device name for good. It never assigns a People row while another
-  row for the same candidate is `ASSIGNED`, which covers a runtime without usernames, whose
-  "already landed" read can only see that the candidate is registered. A failed duplicate's dotNS
-  half is `ABANDONED`, so its label never reaches Asset Hub: `reserve_name` refuses a second label
-  for an account only from the gateway runtime that added `AccountAlreadyHasDeviceName`.
+  no device name for good. On a runtime that keeps usernames, every "already landed" read is keyed
+  by the row's own name, so a row it shows as landed is the account's registration and is assigned
+  even if a writer before this rule left another row for the candidate `ASSIGNED`. On a runtime
+  without usernames the read can only see that the candidate is registered, so there the writer
+  never assigns a People row while another row for the same candidate is `ASSIGNED`. A failed
+  duplicate's dotNS half is `ABANDONED`, so its label never reaches Asset Hub: `reserve_name`
+  refuses a second label for an account only from the gateway runtime that added
+  `AccountAlreadyHasDeviceName`. When a row is assigned while another is `ASSIGNED` for the same
+  account, only one dotNS half stays open: the other row's, if its name is already `RESERVED` or
+  `SUBMITTING` (a name on Asset Hub cannot be taken back), otherwise the assigned row's own.
 - **A claim's optional full-name reservation is checked before it is accepted, because it cannot be
   dropped afterwards.** `dotns.reservedUsername` is relayed into `attest`'s `reserved_username` — the
   bare, undiscriminated *personhood* name. It is **its own name**: `attest` takes it as a separate

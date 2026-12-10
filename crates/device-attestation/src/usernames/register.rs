@@ -99,7 +99,10 @@ const DEVICE_TOKEN_HEADER: &str = "Device-Token-iOS";
           carries `registrationOutcome: \"QUEUED\"` and the queue standing only while that claim is \
           queued. A claim refused by any later check is answered the same way when the account holds \
           a claim by then, so a client re-sending a claim after a lost response gets its first claim \
-          back even while that first claim is still being stored.",
+          back even while that first claim is still being stored. The account is matched by its \
+          bytes, whatever SS58 prefix it is spelled with. When that claim has landed on People but \
+          its dotNS reservation failed or expired, a request for the same name with a newer `dotns` \
+          signature re-opens the reservation.",
          body = RegisterResponse,
          example = json!({ "base_username": "tallesx", "digits": "07", "username": "tallesx.07" })),
         (status = 200, description = "The device is not eligible for a free registration: \
@@ -200,6 +203,9 @@ pub async fn register(
     // re-sent claim: its preferred digits and reserved name are the first
     // claim's, now taken by that claim itself.
     if let Some(existing) = existing_name(&state, &parsed.candidate_account_id).await? {
+        if let ExistingName::Claim(live) = &existing {
+            rearm_dead_dotns(&state, live, &parsed).await?;
+        }
         return Ok(existing_name_response(&state, existing).await);
     }
 
@@ -434,6 +440,53 @@ async fn existing_name(state: &AppState, candidate: &str) -> UsernamesResult<Opt
         .await
         .map_err(UsernamesError::from)?;
     Ok(on_chain.map(ExistingName::OnChain))
+}
+
+/// Give an `ASSIGNED` claim whose dotNS half died another go at its own name,
+/// with the fresh reservation signature this request carries.
+///
+/// People registered the candidate under `live`, so its name is the account's
+/// for good; what can still be missing is that name on Asset Hub, when the
+/// reservation expired, was signed wrong, or failed. A second claim cannot
+/// fix that (it could only reserve a different name), so a request for the
+/// same name that carries a `dotns` block re-opens the existing row's dotNS
+/// half instead ([`outbox::rearm_dotns`] lists when). Anything else is left as
+/// it is, and the request is answered with the name either way.
+async fn rearm_dead_dotns(
+    state: &AppState,
+    live: &outbox::LiveClaim,
+    parsed: &ParsedRegister,
+) -> UsernamesResult<()> {
+    let Some(dotns) = parsed.dotns.as_ref().filter(|_| live.dotns_dead()) else {
+        return Ok(());
+    };
+    let rearm = outbox::DotnsRearm {
+        base: &parsed.username,
+        identifier_key: &parsed.identifier_key,
+        reserved_username: dotns.reserved_username.as_deref(),
+        signature: &dotns.signature,
+        signed_at: dotns.signed_at,
+    };
+    let persistence = |e: sqlx::Error| {
+        tracing::error!(error = ?e, id = live.id, "re-arming the claim's dotNS half failed");
+        UsernamesError::PersistenceFailed
+    };
+    let mut tx = state.pool.begin().await.map_err(persistence)?;
+    outbox::lock_candidate(&mut *tx, &parsed.candidate_account_id)
+        .await
+        .map_err(persistence)?;
+    let rearmed = outbox::rearm_dotns(&mut *tx, live.id, &rearm)
+        .await
+        .map_err(persistence)?;
+    tx.commit().await.map_err(persistence)?;
+    if rearmed {
+        tracing::info!(
+            id = live.id,
+            username = %live.full_username,
+            "dotNS half re-armed with a fresh reservation signature"
+        );
+    }
+    Ok(())
 }
 
 /// The `202` for a claim answered with the candidate's existing device name.

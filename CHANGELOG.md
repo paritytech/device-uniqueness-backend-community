@@ -135,17 +135,31 @@ polkadot-test. Without it the indexer refuses to boot.
   - With no claim in the outbox, a device name in Asset Hub's
     `DotnsGateway::AccountNames` for the candidate is answered the same way.
     `device-attestation-api` now requires that storage entry on Asset Hub.
+  - The account is matched by its 32 bytes, whatever SS58 prefix the client
+    spelled it with: the same account under two prefixes is one account.
+  - An `ASSIGNED` claim whose dotNS half ended `FAILED_TERMINAL`, `EXPIRED` or
+    `ABANDONED` still answers for the account (People registered it for good).
+    A request for the same name that carries a newer `dotns` signature
+    re-opens that dotNS half instead of being stored, so the account can still
+    get its name on Asset Hub.
   - The writer assigns a row on `AlreadyRegistered` only when the chain shows
     the row's own name owned by the candidate; otherwise it fails the row, and
     its dotNS half is `ABANDONED`. When the owner read itself fails, the row is
-    re-queued without spending an attempt. It never assigns a People row while
-    another row for the same candidate is `ASSIGNED`.
+    re-queued without spending an attempt. On a runtime without usernames,
+    where the chain cannot tell one row's registration from another's, it
+    never assigns a People row while another row for the same candidate is
+    `ASSIGNED`. On one that keeps usernames the chain's read of the row's own
+    name decides; when that assigns a row while another is `ASSIGNED`, only one
+    of their dotNS halves stays open.
   - Accounts that already hold two names on Asset Hub keep them; nothing is
     reverted. Migration `0016` closes, once, the open dotNS half of every
     duplicate the old writer left `ASSIGNED`, so it is never submitted: a row
     whose account already has an `ASSIGNED` row that is reserved, in flight, or
-    stored first gets `dotns_status = 'ABANDONED'`. Migration `0015` adds an
-    index for the per-candidate reads.
+    open and stored first gets `dotns_status = 'ABANDONED'`. An older row whose
+    dotNS half is dead never closes another's. Migration `0015` adds the
+    generated `candidate_key` column (and the `ss58_account_key` function it is
+    derived with) and an index on it for the per-candidate reads; it rewrites
+    `username_reservations` once.
 
 ## [0.10.0] - 2026-12-02
 
