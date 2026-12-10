@@ -1,11 +1,10 @@
 // Copyright (C) 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::sync::Mutex;
 use std::time::Duration;
 
-use jsonwebtoken::{Algorithm, EncodingKey, Header};
-use serde::{Deserialize, Serialize};
+use http_common::google::ServiceAccountToken;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tracing::{debug, warn};
 
@@ -14,10 +13,7 @@ use crate::config::ConfigError;
 
 const PUSH_TYPE: &str = "chat";
 const ANDROID_PRIORITY: &str = "high";
-const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 const FCM_SCOPE: &str = "https://www.googleapis.com/auth/firebase.messaging";
-const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
-const TOKEN_REFRESH_BUFFER_SECS: i64 = 60;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Validated FCM configuration (from a service-account JSON).
@@ -102,107 +98,40 @@ pub enum FcmInitError {
     HttpClient(#[source] reqwest::Error),
 }
 
-#[derive(Serialize)]
-struct AssertionClaims<'a> {
-    iss: &'a str,
-    scope: &'a str,
-    aud: &'a str,
-    iat: i64,
-    exp: i64,
-}
-
-#[derive(Deserialize)]
-struct TokenResponse {
-    access_token: String,
-    expires_in: i64,
-}
-
-struct CachedToken {
-    token: String,
-    expires_at: i64,
-}
-
 /// OAuth2-authenticated FCM v1 push provider.
 pub struct FcmProvider {
     client: reqwest::Client,
     config: FcmConfig,
-    encoding_key: EncodingKey,
-    token: Mutex<Option<CachedToken>>,
+    token: ServiceAccountToken,
 }
 
 impl FcmProvider {
     /// Build a provider from validated config (parses the key, builds the client).
     pub fn new(config: FcmConfig) -> Result<Self, FcmInitError> {
-        let encoding_key = EncodingKey::from_rsa_pem(config.private_key.as_bytes())
-            .map_err(FcmInitError::InvalidPrivateKey)?;
         let client = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(FcmInitError::HttpClient)?;
+        let token = ServiceAccountToken::new(
+            client.clone(),
+            config.client_email.clone(),
+            &config.private_key,
+            FCM_SCOPE,
+        )
+        .map_err(FcmInitError::InvalidPrivateKey)?;
         Ok(Self {
             client,
             config,
-            encoding_key,
-            token: Mutex::new(None),
+            token,
         })
     }
 
-    fn cached_token(&self) -> Option<String> {
-        let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        let guard = self.token.lock().expect("token lock");
-        guard
-            .as_ref()
-            .filter(|cached| now < cached.expires_at)
-            .map(|cached| cached.token.clone())
-    }
-
-    /// Sign the RS256 assertion the token endpoint exchanges for an access token.
-    fn assertion(&self, now: i64) -> Result<String, ProviderError> {
-        let claims = AssertionClaims {
-            iss: &self.config.client_email,
-            scope: FCM_SCOPE,
-            aud: TOKEN_ENDPOINT,
-            iat: now,
-            exp: now + 3600,
-        };
-        jsonwebtoken::encode(&Header::new(Algorithm::RS256), &claims, &self.encoding_key)
-            .map_err(|error| ProviderError::Delivery(format!("fcm assertion: {error}")))
-    }
-
-    /// Return a cached access token, exchanging a fresh assertion when stale.
+    /// A cached access token, or a fresh one when stale.
     async fn access_token(&self) -> Result<String, ProviderError> {
-        if let Some(token) = self.cached_token() {
-            return Ok(token);
-        }
-        let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        let assertion = self.assertion(now)?;
-        let response = self
-            .client
-            .post(TOKEN_ENDPOINT)
-            .form(&[("grant_type", GRANT_TYPE), ("assertion", &assertion)])
-            .send()
+        self.token
+            .get()
             .await
-            .map_err(|error| {
-                ProviderError::Delivery(format!("fcm token exchange failed: {error}"))
-            })?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            return Err(ProviderError::Delivery(format!(
-                "fcm token exchange rejected ({}): {body}",
-                status.as_u16()
-            )));
-        }
-        let token: TokenResponse = response
-            .json()
-            .await
-            .map_err(|error| ProviderError::Delivery(format!("fcm token response: {error}")))?;
-        let expires_at = now + token.expires_in - TOKEN_REFRESH_BUFFER_SECS;
-        *self.token.lock().expect("token lock") = Some(CachedToken {
-            token: token.access_token.clone(),
-            expires_at,
-        });
-        Ok(token.access_token)
+            .map_err(|error| ProviderError::Delivery(format!("fcm {error}")))
     }
 
     async fn deliver(&self, request: &PushRequest) -> Result<PushOutcome, ProviderError> {
@@ -376,7 +305,10 @@ mod tests {
 
     #[test]
     fn assertion_is_rs256_with_service_account_issuer_and_scope() {
-        let token = provider().assertion(1_700_000_000).expect("assertion");
+        let token = provider()
+            .token
+            .assertion(1_700_000_000)
+            .expect("assertion");
         let parts: Vec<&str> = token.split('.').collect();
         assert_eq!(parts.len(), 3);
 
@@ -386,7 +318,7 @@ mod tests {
         let claims: Value = serde_json::from_slice(&B64.decode(parts[1]).unwrap()).unwrap();
         assert_eq!(claims["iss"], "push@brevity-proj.iam.gserviceaccount.com");
         assert_eq!(claims["scope"], FCM_SCOPE);
-        assert_eq!(claims["aud"], TOKEN_ENDPOINT);
+        assert_eq!(claims["aud"], http_common::google::TOKEN_ENDPOINT);
         assert_eq!(claims["exp"], 1_700_003_600i64);
     }
 

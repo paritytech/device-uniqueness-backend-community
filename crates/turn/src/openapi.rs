@@ -1,9 +1,9 @@
 // Copyright (C) 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
+use http_common::openapi::BearerJwt;
 use serde::{Deserialize, Serialize};
-use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
-use utoipa::{Modify, OpenApi, ToSchema};
+use utoipa::{OpenApi, ToSchema};
 
 /// `{ regionHint? }` — the issue command (the hint is reserved and ignored).
 #[derive(Deserialize, ToSchema)]
@@ -55,27 +55,6 @@ pub struct IssueResponse {
     pub ttl: u64,
 }
 
-/// Adds the shared `bearer_jwt` security scheme referenced by the issue route.
-struct SecurityAddon;
-
-impl Modify for SecurityAddon {
-    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        let components = openapi
-            .components
-            .get_or_insert_with(utoipa::openapi::Components::default);
-        components.add_security_scheme(
-            "bearer_jwt",
-            SecurityScheme::Http(
-                HttpBuilder::new()
-                    .scheme(HttpAuthScheme::Bearer)
-                    .bearer_format("JWT")
-                    .description(Some("Access JWT issued by POST /api/v1/auth/token."))
-                    .build(),
-            ),
-        );
-    }
-}
-
 /// The turn OpenAPI document (merged into the workspace reference by
 /// `apidoc-gen`).
 #[derive(OpenApi)]
@@ -100,6 +79,6 @@ personhood ring-VRF proof over a client-timestamped message (`/issue-with-proof`
         IssueResponse,
         crate::http::proof_routes::IssueWithProofBody,
     )),
-    modifiers(&SecurityAddon)
+    modifiers(&BearerJwt)
 )]
 pub struct ApiDoc;

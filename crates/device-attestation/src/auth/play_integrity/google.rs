@@ -1,19 +1,16 @@
 // Copyright (C) 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
-use std::sync::Mutex;
 use std::time::Duration;
 
 use base64::Engine as _;
-use jsonwebtoken::{Algorithm, EncodingKey, Header};
-use serde::{Deserialize, Serialize};
+use http_common::google::ServiceAccountToken;
+use jsonwebtoken::EncodingKey;
+use serde::Deserialize;
 
 use super::token::TokenPayload;
 
-const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 const PLAY_INTEGRITY_SCOPE: &str = "https://www.googleapis.com/auth/playintegrity";
-const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
-const TOKEN_REFRESH_BUFFER_SECS: i64 = 60;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
@@ -59,47 +56,25 @@ impl GoogleCredentials {
     }
 }
 
-#[derive(Serialize)]
-struct AssertionClaims<'a> {
-    iss: &'a str,
-    scope: &'a str,
-    aud: &'a str,
-    iat: i64,
-    exp: i64,
-}
-
-#[derive(Deserialize)]
-struct TokenResponse {
-    access_token: String,
-    expires_in: i64,
-}
-
-struct CachedToken {
-    token: String,
-    expires_at: i64,
-}
-
 pub struct GoogleDecoder {
     client: reqwest::Client,
-    credentials: GoogleCredentials,
-    encoding_key: EncodingKey,
-    token: Mutex<Option<CachedToken>>,
+    token: ServiceAccountToken,
 }
 
 impl GoogleDecoder {
     pub fn new(credentials: GoogleCredentials) -> Result<Self, String> {
-        let encoding_key = EncodingKey::from_rsa_pem(credentials.private_key.as_bytes())
-            .map_err(|e| format!("google credentials private key: {e}"))?;
         let client = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .build()
             .map_err(|e| format!("http client: {e}"))?;
-        Ok(Self {
-            client,
-            credentials,
-            encoding_key,
-            token: Mutex::new(None),
-        })
+        let token = ServiceAccountToken::new(
+            client.clone(),
+            credentials.client_email,
+            &credentials.private_key,
+            PLAY_INTEGRITY_SCOPE,
+        )
+        .map_err(|e| format!("google credentials private key: {e}"))?;
+        Ok(Self { client, token })
     }
 
     pub async fn decode(
@@ -107,7 +82,7 @@ impl GoogleDecoder {
         package_name: &str,
         integrity_token: &str,
     ) -> Result<TokenPayload, String> {
-        let access_token = self.access_token().await?;
+        let access_token = self.token.get().await.map_err(|e| e.to_string())?;
         let url =
             format!("https://playintegrity.googleapis.com/v1/{package_name}:decodeIntegrityToken");
         let response = self
@@ -132,60 +107,6 @@ impl GoogleDecoder {
             ));
         }
         parse_decode_response(&body)
-    }
-
-    fn cached_token(&self) -> Option<String> {
-        let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        let guard = self.token.lock().expect("token lock");
-        guard
-            .as_ref()
-            .filter(|cached| now < cached.expires_at)
-            .map(|cached| cached.token.clone())
-    }
-
-    fn assertion(&self, now: i64) -> Result<String, String> {
-        let claims = AssertionClaims {
-            iss: &self.credentials.client_email,
-            scope: PLAY_INTEGRITY_SCOPE,
-            aud: TOKEN_ENDPOINT,
-            iat: now,
-            exp: now + 3600,
-        };
-        jsonwebtoken::encode(&Header::new(Algorithm::RS256), &claims, &self.encoding_key)
-            .map_err(|e| format!("assertion: {e}"))
-    }
-
-    async fn access_token(&self) -> Result<String, String> {
-        if let Some(token) = self.cached_token() {
-            return Ok(token);
-        }
-        let now = time::OffsetDateTime::now_utc().unix_timestamp();
-        let assertion = self.assertion(now)?;
-        let response = self
-            .client
-            .post(TOKEN_ENDPOINT)
-            .form(&[("grant_type", GRANT_TYPE), ("assertion", &assertion)])
-            .send()
-            .await
-            .map_err(|e| format!("token exchange failed: {e}"))?;
-        let status = response.status();
-        if !status.is_success() {
-            let body = response.text().await.unwrap_or_default();
-            return Err(format!(
-                "token exchange rejected ({}): {body}",
-                status.as_u16()
-            ));
-        }
-        let token: TokenResponse = response
-            .json()
-            .await
-            .map_err(|e| format!("token response: {e}"))?;
-        let expires_at = now + token.expires_in - TOKEN_REFRESH_BUFFER_SECS;
-        *self.token.lock().expect("token lock") = Some(CachedToken {
-            token: token.access_token.clone(),
-            expires_at,
-        });
-        Ok(token.access_token)
     }
 }
 
@@ -261,7 +182,7 @@ mod tests {
     fn assertion_is_rs256_with_the_playintegrity_scope() {
         let creds = GoogleCredentials::parse(&service_account_json()).unwrap();
         let decoder = GoogleDecoder::new(creds).unwrap();
-        let assertion = decoder.assertion(1_700_000_000).expect("assertion");
+        let assertion = decoder.token.assertion(1_700_000_000).expect("assertion");
 
         let parts: Vec<&str> = assertion.split('.').collect();
         assert_eq!(parts.len(), 3);
@@ -275,7 +196,7 @@ mod tests {
             "integrity@polkadot-app.iam.gserviceaccount.com"
         );
         assert_eq!(claims["scope"], PLAY_INTEGRITY_SCOPE);
-        assert_eq!(claims["aud"], TOKEN_ENDPOINT);
+        assert_eq!(claims["aud"], http_common::google::TOKEN_ENDPOINT);
         assert_eq!(claims["exp"], 1_700_003_600i64);
     }
 

@@ -762,11 +762,6 @@ async fn reserve(
     queue_group: Option<u8>,
     widevine_device: Option<&crate::widevine::store::PendingDevice>,
 ) -> UsernamesResult<ReserveOutcome> {
-    let conflict = || UsernamesError::UsernameTaken {
-        base: new.base.clone(),
-        digits: new.digits.clone(),
-    };
-    let busy = || UsernamesError::TooManyOpenClaims;
     let cap = state.config.max_open_claims_per_subject;
 
     if let Some(device) = widevine_device {
@@ -774,17 +769,9 @@ async fn reserve(
             tracing::error!(error = ?e, "begin reservation transaction failed");
             UsernamesError::PersistenceFailed
         })?;
-        let id = match insert_reservation(&mut *tx, new, queue_group, cap).await {
+        let id = match insert_reservation(&mut *tx, new, queue_group, cap).await? {
             Ok(id) => id,
-            Err(InsertError::Conflict) => return Err(conflict()),
-            Err(InsertError::TooManyOpenClaims) => return Err(busy()),
-            Err(InsertError::CandidateHasClaim(live)) => {
-                return Ok(ReserveOutcome::CandidateHasClaim(live))
-            }
-            Err(InsertError::Db(e)) => {
-                tracing::error!(error = ?e, "reservation outbox insert failed");
-                return Err(UsernamesError::PersistenceFailed);
-            }
+            Err(live) => return Ok(ReserveOutcome::CandidateHasClaim(live)),
         };
         // The atomic reserve: the device record commits or rolls back with
         // the claim itself, so a crash between the two is impossible.
@@ -806,18 +793,12 @@ async fn reserve(
     }
 
     let Some(token) = mark_token else {
-        return match insert_reservation(&state.pool, new, queue_group, cap).await {
-            Ok(id) => Ok(ReserveOutcome::Reserved(id)),
-            Err(InsertError::Conflict) => Err(conflict()),
-            Err(InsertError::TooManyOpenClaims) => Err(busy()),
-            Err(InsertError::CandidateHasClaim(live)) => {
-                Ok(ReserveOutcome::CandidateHasClaim(live))
-            }
-            Err(InsertError::Db(e)) => {
-                tracing::error!(error = ?e, "reservation outbox insert failed");
-                Err(UsernamesError::PersistenceFailed)
-            }
-        };
+        return Ok(
+            match insert_reservation(&state.pool, new, queue_group, cap).await? {
+                Ok(id) => ReserveOutcome::Reserved(id),
+                Err(live) => ReserveOutcome::CandidateHasClaim(live),
+            },
+        );
     };
 
     let client = state
@@ -862,18 +843,10 @@ async fn reserve(
 
     // Insert first: an insert failure leaves the transaction untouched and
     // never marks the device, so the slot is preserved.
-    let id = match insert_reservation(&mut *tx, new, queue_group, cap).await {
+    let id = match insert_reservation(&mut *tx, new, queue_group, cap).await? {
         Ok(id) => id,
-        Err(InsertError::Conflict) => return Err(conflict()),
-        Err(InsertError::TooManyOpenClaims) => return Err(busy()),
         // Before the device is marked, so the slot is kept.
-        Err(InsertError::CandidateHasClaim(live)) => {
-            return Ok(ReserveOutcome::CandidateHasClaim(live))
-        }
-        Err(InsertError::Db(e)) => {
-            tracing::error!(error = ?e, "reservation outbox insert failed");
-            return Err(UsernamesError::PersistenceFailed);
-        }
+        Err(live) => return Ok(ReserveOutcome::CandidateHasClaim(live)),
     };
 
     // Mark the free slot used only after the row exists; roll back if Apple
@@ -898,16 +871,32 @@ async fn reserve(
 /// [`InsertError::TooManyOpenClaims`] when the subject already holds `cap`
 /// open claims.
 /// Runs on the pool, or inside the DeviceCheck or Widevine transaction.
+///
+/// `Ok(Ok(id))` is the stored row; `Ok(Err(live))` is the candidate's live
+/// claim, stored by a concurrent request, with nothing stored here. Every
+/// other refusal is already the response.
 async fn insert_reservation<'a, A>(
     conn: A,
     new: &NewReservation,
     queue_group: Option<u8>,
     cap: Option<std::num::NonZeroU16>,
-) -> Result<i64, InsertError>
+) -> UsernamesResult<Result<i64, outbox::LiveClaim>>
 where
     A: sqlx::Acquire<'a, Database = sqlx::Postgres>,
 {
-    outbox::insert_capped(conn, new, queue_group.map(i32::from), cap).await
+    match outbox::insert_capped(conn, new, queue_group.map(i32::from), cap).await {
+        Ok(id) => Ok(Ok(id)),
+        Err(InsertError::CandidateHasClaim(live)) => Ok(Err(live)),
+        Err(InsertError::Conflict) => Err(UsernamesError::UsernameTaken {
+            base: new.base.clone(),
+            digits: new.digits.clone(),
+        }),
+        Err(InsertError::TooManyOpenClaims) => Err(UsernamesError::TooManyOpenClaims),
+        Err(InsertError::Db(e)) => {
+            tracing::error!(error = ?e, "reservation outbox insert failed");
+            Err(UsernamesError::PersistenceFailed)
+        }
+    }
 }
 
 /// Assemble the outbox row from the validated request (shared by the voucher

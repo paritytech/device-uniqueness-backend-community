@@ -1,29 +1,8 @@
 // Copyright (C) 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
-use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
-use utoipa::{Modify, OpenApi};
-
-/// Adds the shared `bearer_jwt` security scheme referenced by JWT-gated routes.
-struct SecurityAddon;
-
-impl Modify for SecurityAddon {
-    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        let components = openapi
-            .components
-            .get_or_insert_with(utoipa::openapi::Components::default);
-        components.add_security_scheme(
-            "bearer_jwt",
-            SecurityScheme::Http(
-                HttpBuilder::new()
-                    .scheme(HttpAuthScheme::Bearer)
-                    .bearer_format("JWT")
-                    .description(Some("Access JWT issued by POST /api/v1/auth/token."))
-                    .build(),
-            ),
-        );
-    }
-}
+use http_common::openapi::BearerJwt;
+use utoipa::OpenApi;
 
 /// The full device-attestation OpenAPI document.
 #[derive(OpenApi)]
@@ -85,6 +64,6 @@ of `{ field, message }` when the failure is per-field validation."
         crate::usernames::register::RegisterResponse,
         crate::queue::QueueStatusResponse,
     )),
-    modifiers(&SecurityAddon)
+    modifiers(&BearerJwt)
 )]
 pub struct ApiDoc;

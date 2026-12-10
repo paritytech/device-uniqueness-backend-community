@@ -196,22 +196,9 @@ impl PeopleChain {
     }
 
     /// The node's best block: its number and its canonical hash at that
-    /// number. Read over the legacy RPC, since the client works at finalized
-    /// blocks only.
-    pub async fn best_block(&self) -> anyhow::Result<(u64, subxt::utils::H256)> {
-        use subxt::config::Header as _;
-        let header = self
-            .rpc
-            .chain_get_header(None)
-            .await?
-            .context("the node has no best block")?;
-        let number = header.number();
-        let hash = self
-            .rpc
-            .chain_get_block_hash(Some(number.into()))
-            .await?
-            .with_context(|| format!("no canonical block at best number {number}"))?;
-        Ok((number, hash))
+    /// number (see [`chain_client::best_head`]).
+    pub async fn best_head(&self) -> anyhow::Result<(u64, subxt::utils::H256)> {
+        chain_client::best_head(&self.rpc).await
     }
 
     pub async fn username_owner(&self, full_username: &str) -> anyhow::Result<Option<[u8; 32]>> {
@@ -233,16 +220,7 @@ impl PeopleChain {
     }
 
     pub async fn attestation_allowance(&self, account: [u8; 32]) -> anyhow::Result<u32> {
-        let at = self.client.at_current_block().await?;
-        let address = subxt::dynamic::storage::<_, u32>(PALLET, "AttestationAllowance");
-        let allowance = at
-            .storage()
-            .try_fetch(address, (AccountId32(account),))
-            .await?;
-        match allowance {
-            Some(value) => Ok(value.decode()?),
-            None => Ok(0),
-        }
+        super::allowance::attestation_allowance(&self.client, PALLET, account).await
     }
 
     pub async fn taken_discriminators(&self, base: &str) -> anyhow::Result<BTreeSet<u8>> {

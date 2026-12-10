@@ -4,9 +4,11 @@
 pub mod auth;
 pub mod config;
 pub mod error;
+pub mod google;
 pub mod health;
 pub mod layers;
 pub mod metrics;
+pub mod openapi;
 pub mod rate_limiter;
 pub mod telemetry;
 

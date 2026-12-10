@@ -1,9 +1,9 @@
 // Copyright (C) 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
+use http_common::openapi::BearerJwt;
 use serde::{Deserialize, Serialize};
-use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
-use utoipa::{Modify, OpenApi, ToSchema};
+use utoipa::{OpenApi, ToSchema};
 
 /// The frozen `POST /api/v1/notify` request body.
 #[derive(Deserialize, ToSchema)]
@@ -73,27 +73,6 @@ pub struct NotifyErrorDoc {
     pub response: Option<serde_json::Value>,
 }
 
-/// Adds the shared `bearer_jwt` security scheme referenced by the notify route.
-struct SecurityAddon;
-
-impl Modify for SecurityAddon {
-    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        let components = openapi
-            .components
-            .get_or_insert_with(utoipa::openapi::Components::default);
-        components.add_security_scheme(
-            "bearer_jwt",
-            SecurityScheme::Http(
-                HttpBuilder::new()
-                    .scheme(HttpAuthScheme::Bearer)
-                    .bearer_format("JWT")
-                    .description(Some("Access JWT issued by POST /api/v1/auth/token."))
-                    .build(),
-            ),
-        );
-    }
-}
-
 /// The notifications OpenAPI document (merged into the workspace reference by
 /// `apidoc-gen`).
 #[derive(OpenApi)]
@@ -106,6 +85,6 @@ returning the provider's result — including the legacy `200 success:false` on 
     ),
     paths(crate::notify::handle),
     components(schemas(NotifyRequestDoc, NotifyResponseDoc, NotifyErrorDoc)),
-    modifiers(&SecurityAddon)
+    modifiers(&BearerJwt)
 )]
 pub struct ApiDoc;

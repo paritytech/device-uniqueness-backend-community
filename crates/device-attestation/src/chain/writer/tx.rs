@@ -16,16 +16,7 @@ pub(super) fn build_registration_tx(
     proxy_for: Option<&[u8; 32]>,
 ) -> DynamicPayload<Vec<Value>> {
     match proxy_for {
-        Some(real) => {
-            let args = vec![
-                // real: MultiAddress::Id(attester authority)
-                Value::unnamed_variant("Id", [Value::from_bytes(real)]),
-                // force_proxy_type: Option<ProxyType> = None (any granted type)
-                Value::unnamed_variant("None", []),
-                attest_call(r, candidate),
-            ];
-            dynamic::tx("Proxy", "proxy", args)
-        }
+        Some(real) => proxied(real, attest_call(r, candidate)),
         None => dynamic::tx("PeopleLite", "attest", attest_args(r, candidate)),
     }
 }
@@ -34,27 +25,10 @@ pub(super) fn build_registration_batch_tx(
     rows: &[(&Reservation, [u8; 32])],
     proxy_for: Option<&[u8; 32]>,
 ) -> DynamicPayload<Vec<Value>> {
-    let calls = Value::unnamed_composite(
-        rows.iter()
-            .map(|(r, candidate)| attest_call(r, candidate))
-            .collect::<Vec<_>>(),
-    );
-    match proxy_for {
-        Some(real) => dynamic::tx(
-            "Proxy",
-            "proxy",
-            vec![
-                Value::unnamed_variant("Id", [Value::from_bytes(real)]),
-                Value::unnamed_variant("None", []),
-                force_batch_call(calls),
-            ],
-        ),
-        None => dynamic::tx("Utility", "force_batch", vec![calls]),
-    }
-}
-
-fn force_batch_call(calls: Value) -> Value {
-    Value::unnamed_variant("Utility", [Value::unnamed_variant("force_batch", [calls])])
+    force_batch_tx(
+        rows.iter().map(|(r, candidate)| attest_call(r, candidate)),
+        proxy_for,
+    )
 }
 
 pub(super) fn build_reserve_name_tx(
@@ -63,14 +37,7 @@ pub(super) fn build_reserve_name_tx(
     proxy_for: Option<&[u8; 32]>,
 ) -> DynamicPayload<Vec<Value>> {
     match proxy_for {
-        Some(real) => {
-            let args = vec![
-                Value::unnamed_variant("Id", [Value::from_bytes(real)]),
-                Value::unnamed_variant("None", []),
-                reserve_name_call(r, candidate),
-            ];
-            dynamic::tx("Proxy", "proxy", args)
-        }
+        Some(real) => proxied(real, reserve_name_call(r, candidate)),
         None => dynamic::tx(
             "DotnsGateway",
             "reserve_name",
@@ -78,27 +45,45 @@ pub(super) fn build_reserve_name_tx(
         ),
     }
 }
+
 pub(super) fn build_reserve_name_batch_tx(
     rows: &[(&Reservation, [u8; 32])],
     proxy_for: Option<&[u8; 32]>,
 ) -> DynamicPayload<Vec<Value>> {
-    let calls = Value::unnamed_composite(
+    force_batch_tx(
         rows.iter()
-            .map(|(r, candidate)| reserve_name_call(r, candidate))
-            .collect::<Vec<_>>(),
-    );
+            .map(|(r, candidate)| reserve_name_call(r, candidate)),
+        proxy_for,
+    )
+}
+
+/// `Utility.force_batch` of `calls`, wrapped in `Proxy.proxy` when the writer
+/// signs for an attester authority.
+fn force_batch_tx(
+    calls: impl Iterator<Item = Value>,
+    proxy_for: Option<&[u8; 32]>,
+) -> DynamicPayload<Vec<Value>> {
+    let calls = Value::unnamed_composite(calls.collect::<Vec<_>>());
     match proxy_for {
-        Some(real) => dynamic::tx(
-            "Proxy",
-            "proxy",
-            vec![
-                Value::unnamed_variant("Id", [Value::from_bytes(real)]),
-                Value::unnamed_variant("None", []),
-                force_batch_call(calls),
-            ],
-        ),
+        Some(real) => proxied(real, force_batch_call(calls)),
         None => dynamic::tx("Utility", "force_batch", vec![calls]),
     }
+}
+
+fn force_batch_call(calls: Value) -> Value {
+    Value::unnamed_variant("Utility", [Value::unnamed_variant("force_batch", [calls])])
+}
+
+/// `Proxy.proxy` dispatching `call` as `real`.
+fn proxied(real: &[u8; 32], call: Value) -> DynamicPayload<Vec<Value>> {
+    let args = vec![
+        // real: MultiAddress::Id(attester authority)
+        Value::unnamed_variant("Id", [Value::from_bytes(real)]),
+        // force_proxy_type: Option<ProxyType> = None (any granted type)
+        Value::unnamed_variant("None", []),
+        call,
+    ];
+    dynamic::tx("Proxy", "proxy", args)
 }
 
 fn reserve_name_call(r: &Reservation, candidate: &[u8; 32]) -> Value {

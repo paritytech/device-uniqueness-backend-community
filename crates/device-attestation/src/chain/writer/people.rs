@@ -374,7 +374,7 @@ async fn sign(
     let payload = People::tx(rows, cx.proxy_for.as_ref());
     let at = chain.online().at_current_block().await?;
     let finalized = (at.block_number(), at.block_hash());
-    let (birth_n, birth_hash) = match chain.best_block().await {
+    let (birth_n, birth_hash) = match chain.best_head().await {
         Ok(best) => birth_block(finalized, best),
         Err(error) => {
             tracing::warn!(

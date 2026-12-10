@@ -18,7 +18,7 @@ use crate::poc::Rejection;
 pub async fn rate_limit(State(state): State<AppState>, req: Request, next: Next) -> Response {
     if let Err(err) = state.limiter.allow(state.limiter.client_ip(&req)).await {
         return AppError::RateLimited {
-            retry_after_secs: err.wait_time_from(state.limiter.current_time()).as_secs(),
+            retry_after_secs: err.retry_after_secs,
         }
         .into_response();
     }

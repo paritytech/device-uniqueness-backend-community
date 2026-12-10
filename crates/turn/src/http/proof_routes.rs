@@ -164,7 +164,7 @@ pub(crate) async fn issue_with_proof(
         .allow(throttle_key.clone())
         .await
         .map_err(|err| AppError::RateLimited {
-            retry_after_secs: err.wait_time_from(state.limiter.current_time()).as_secs(),
+            retry_after_secs: err.retry_after_secs,
         })?;
 
     // The alias reaches the source and stops there: on the coturn path it is an

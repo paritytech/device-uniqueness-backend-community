@@ -571,7 +571,7 @@ pub async fn status(
     let key = format!("/api/v1/registration/queue:{}", auth.subject);
     if let Err(err) = state.limiter.allow(key).await {
         return Err(UsernamesError::RateLimited {
-            retry_after_secs: err.wait_time_from(state.limiter.current_time()).as_secs(),
+            retry_after_secs: err.retry_after_secs,
         });
     }
     let snapshot = queued_snapshot(&state.pool).await?;

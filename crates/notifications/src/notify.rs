@@ -132,7 +132,7 @@ pub async fn handle(
         .await
         .map(|_| ())
         .map_err(|err| AppError::RateLimited {
-            retry_after_secs: err.wait_time_from(state.limiter.current_time()).as_secs(),
+            retry_after_secs: err.retry_after_secs,
         })?;
 
     let platform = platform::detect(&request.device_token, request.platform);

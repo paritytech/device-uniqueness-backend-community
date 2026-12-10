@@ -377,16 +377,7 @@ impl AssetHub {
     }
 
     pub async fn attestation_allowance(&self, account: [u8; 32]) -> anyhow::Result<u32> {
-        let at = self.client.at_current_block().await?;
-        let address = subxt::dynamic::storage::<_, u32>(PALLET, "AttestationAllowance");
-        let allowance = at
-            .storage()
-            .try_fetch(address, (AccountId32(account),))
-            .await?;
-        match allowance {
-            Some(value) => Ok(value.decode()?),
-            None => Ok(0),
-        }
+        super::allowance::attestation_allowance(&self.client, PALLET, account).await
     }
 
     pub async fn free_balance(&self, account: [u8; 32]) -> anyhow::Result<u128> {
@@ -515,19 +506,7 @@ impl AssetHub {
 
     /// The best head, as `(number, hash)`.
     pub async fn best_head(&self) -> anyhow::Result<(u64, H256)> {
-        use subxt::config::Header as _;
-        let header = self
-            .rpc
-            .chain_get_header(None)
-            .await?
-            .context("the node has no best block")?;
-        let number = header.number();
-        let hash = self
-            .rpc
-            .chain_get_block_hash(Some(number.into()))
-            .await?
-            .with_context(|| format!("no canonical block at best number {number}"))?;
-        Ok((number, hash))
+        chain_client::best_head(&self.rpc).await
     }
 
     /// The finalized block's number and `account`'s nonce at that same block:

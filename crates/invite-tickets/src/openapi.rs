@@ -1,9 +1,9 @@
 // Copyright (C) 2026 Parity Technologies (UK) Ltd.
 // SPDX-License-Identifier: GPL-3.0-only
 
+use http_common::openapi::BearerJwt;
 use serde::{Deserialize, Serialize};
-use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
-use utoipa::{Modify, OpenApi, ToSchema};
+use utoipa::{OpenApi, ToSchema};
 
 /// `{ who, dim }` — the claim command.
 #[derive(Deserialize, ToSchema)]
@@ -65,27 +65,6 @@ pub struct ClaimResponse {
     pub remaining: i64,
 }
 
-/// Adds the shared `bearer_jwt` security scheme referenced by the claim route.
-struct SecurityAddon;
-
-impl Modify for SecurityAddon {
-    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
-        let components = openapi
-            .components
-            .get_or_insert_with(utoipa::openapi::Components::default);
-        components.add_security_scheme(
-            "bearer_jwt",
-            SecurityScheme::Http(
-                HttpBuilder::new()
-                    .scheme(HttpAuthScheme::Bearer)
-                    .bearer_format("JWT")
-                    .description(Some("Access JWT issued by POST /api/v1/auth/token."))
-                    .build(),
-            ),
-        );
-    }
-}
-
 /// The invite-tickets OpenAPI document (merged into the workspace reference
 /// by `apidoc-gen`).
 #[derive(OpenApi)]
@@ -99,6 +78,6 @@ devicehood or personhood.")
     ),
     paths(crate::http::claim_ticket),
     components(schemas(ClaimRequest, ClaimResponse)),
-    modifiers(&SecurityAddon)
+    modifiers(&BearerJwt)
 )]
 pub struct ApiDoc;

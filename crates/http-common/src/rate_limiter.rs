@@ -64,14 +64,25 @@ impl RateLimiter {
         })
     }
 }
+/// A refused request: the whole seconds until its key may pass again, which
+/// is the `Retry-After` value every service answers a `429` with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Refused {
+    pub retry_after_secs: u64,
+}
+
 impl RateLimiter {
-    /// Checks the limit for a given key
-    /// If the rate limit is reached, check_key returns information about the earliest time that a cell might be allowed through again under that key.
-    pub async fn allow(&self, key: String) -> Result<Paid, NotUntil<clock::QuantaInstant>> {
+    /// Checks the limit for a given key. Refused, it says how long until the
+    /// key may pass again.
+    pub async fn allow(&self, key: String) -> Result<Paid, Refused> {
         if self.spend_credit(&key) {
             return Ok(Paid::Credit);
         }
-        self.limiter.check_key(&key).map(|()| Paid::Quota)
+        self.limiter.check_key(&key).map(|()| Paid::Quota).map_err(
+            |not_until: NotUntil<clock::QuantaInstant>| Refused {
+                retry_after_secs: not_until.wait_time_from(self.current_time()).as_secs(),
+            },
+        )
     }
 
     pub fn refund(&self, key: String, paid: Paid) {
@@ -189,8 +200,7 @@ mod test {
             .allow("test".to_owned())
             .await
             .unwrap_err()
-            .wait_time_from(limit.current_time())
-            .as_secs();
+            .retry_after_secs;
         assert!(timeout > 0);
     }
 }

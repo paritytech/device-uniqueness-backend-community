@@ -308,7 +308,7 @@ impl Revalidate for AssetHub {
 
 impl Revalidate for PeopleChain {
     async fn validate_at_best(&self, encoded: &[u8]) -> Option<ValidationResult> {
-        let (best, _) = self.best_block().await.ok()?;
+        let (best, _) = self.best_head().await.ok()?;
         validate_at(self.online(), best, encoded).await
     }
 }

@@ -218,7 +218,7 @@ pub(crate) async fn check_rate_limit(state: &AppState, subject: &str) -> Usernam
         .await
         .map(|_| ())
         .map_err(|err| UsernamesError::RateLimited {
-            retry_after_secs: err.wait_time_from(state.limiter.current_time()).as_secs(),
+            retry_after_secs: err.retry_after_secs,
         })
 }
 

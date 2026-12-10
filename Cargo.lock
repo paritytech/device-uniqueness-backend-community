@@ -2265,16 +2265,21 @@ dependencies = [
  "ed25519-dalek",
  "governor",
  "hex",
+ "jsonwebtoken",
  "jwt-verify",
  "metrics",
  "metrics-exporter-prometheus",
  "moka",
+ "reqwest",
+ "serde",
  "serde_json",
  "thiserror 2.0.18",
+ "time",
  "tokio",
  "tower-http",
  "tracing",
  "tracing-subscriber",
+ "utoipa",
 ]
 
 [[package]]
