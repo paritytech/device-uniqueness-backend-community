@@ -409,10 +409,8 @@ jobs:
       environment: previewnet,paseo-next-v2
       service_device_uniqueness_backend: ${{ github.repository }}@${{ needs.version.outputs.tag }}
       gate_ref: afa368221f7f1281b40e54c24e9d6cab51d5d479
-      # The gate defaults to Parity's self-hosted `parity-large`. A reusable
-      # workflow runs on the caller's runners, and a hosted runner carries a
-      # fork: a full run took ~32 minutes on one.
-      runs_on: ubuntu-latest
+      # No `runs_on`: the forks run on the gate's default, Parity's
+      # self-hosted `parity-large`, which this repository can use.
 
   promote:
     needs: [version, gate]
