@@ -169,7 +169,10 @@ test in `just check` fails if either is stale. Never hand-edit them.
 **This repository publishes binaries and the container image.** Pushing a
 `vX.Y.Z` tag builds the image (see "About the container image" below); the
 [release workflow](.github/workflows/release.yml), dispatched manually for that
-tag once the image is up, creates a GitHub Release. Each one attaches:
+tag once the image is up, creates a GitHub Release. It starts as a pre-release
+and becomes the latest release only after polkadot-pop-e2e's
+[Release Gate](https://github.com/paritytech/polkadot-pop-e2e) has run the PoP
+chain tests through it on forks of previewnet and paseo-next-v2. Each one attaches:
 
 - `dub-<version>-<target>.tar.gz` — the single `dub` binary for
   `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` and

@@ -26,6 +26,13 @@ Runtimes this release was tested against:
   the writer already reads. `3006000` stays in `KNOWN_RUNTIMES`, so a binary
   pointed at a node that has not upgraded yet still signs.
 
+- **A release becomes latest only after it passes polkadot-pop-e2e's Release
+  Gate.** It is published as a pre-release. The gate then runs the PoP chain
+  tests through it on forks of previewnet and paseo-next-v2 at their live
+  runtimes, and a pass promotes it to a full release. A release still marked
+  pre-release has not passed the gate (or carries an `-rc` tag): don't deploy
+  it.
+
 ### Added
 
 - **Every role checks the chain runtimes it uses when it connects.** Each lists

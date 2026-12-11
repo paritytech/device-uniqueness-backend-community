@@ -127,7 +127,11 @@ Each service's boundary, persistence, endpoints, and data-flow invariants are in
   git — a tag created through the API starts no workflow) starts `image.yml`, which publishes the
   `<tag>` image; let it finish before dispatching `release.yml`, which pins the compose bundles
   (one preset per reference deployment, paseo-next-v2 and polkadot-test) to it only when it is
-  pullable and otherwise ships bundles that build from source. **Record the runtimes the release
+  pullable and otherwise ships bundles that build from source. The release goes up as a
+  **pre-release**; polkadot-pop-e2e's Release Gate then runs against it (previewnet and
+  paseo-next-v2 forks at their live runtimes, the gate commit pinned in `release.yml`, `uses:`
+  and `gate_ref` together), and only a pass promotes it to a full, latest release. A red gate leaves
+  it a pre-release — `docs/operations.md` "Release Gate" says what to do. **Record the runtimes the release
   was tested against in that changelog section** — the People and Asset Hub `spec_name` /
   `spec_version` per deployment from the last green `chain-contract` run (its summary lists
   them; dispatch it on the release commit if the last run is stale) — because the notes are
