@@ -868,7 +868,7 @@ async fn reserve(
 
 /// Insert the outbox row on either intake lane: `QUEUED` with its priority
 /// group when the queue lane is on, plain `RESERVED` otherwise. Refused with
-/// [`InsertError::TooManyOpenClaims`] when the subject already holds `cap`
+/// [`UsernamesError::TooManyOpenClaims`] when the subject already holds `cap`
 /// open claims.
 /// Runs on the pool, or inside the DeviceCheck or Widevine transaction.
 ///
