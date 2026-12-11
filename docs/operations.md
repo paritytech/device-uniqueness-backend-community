@@ -238,6 +238,37 @@ longer passes).
 
 Migrations run automatically on boot. Never run them by hand.
 
+### Release Gate
+
+A release is published as a **pre-release** first. The release workflow then
+calls polkadot-pop-e2e's
+[Release Gate](https://github.com/paritytech/polkadot-pop-e2e/blob/main/.github/workflows/release-gate.yml)
+on it: for each of previewnet and paseo-next-v2, the gate forks the live network
+with the runtimes it is running, starts this release's `dub` on the fork, and
+runs the PoP chain tests, whose attestations go through its writer and indexer.
+When both pass, the workflow makes the release a full release and marks it
+latest. Tags with a `-` (`v0.12.0-rc1`) stay pre-releases either way.
+polkadot-test is not a network the gate forks, so the nightly `chain-contract`
+run is the only check against it.
+
+**Deploy only a release that is not marked pre-release** (tags with a `-` aside).
+A release still marked pre-release either failed the gate or is still being
+tested.
+
+When the gate fails, the run summary and the gate's artifacts name the failing
+tests and the runtime each fork ran:
+
+- **The release broke something:** fix it and cut a new version. Leave the
+  failed tag as a pre-release.
+- **The gate itself failed** (a fork that never came up, say): re-run the
+  failed jobs. `promote` runs after the gate passes.
+- **You decide to ship without a green gate:** promote by hand with
+  `gh release edit vX.Y.Z --prerelease=false --latest`, and say why in the
+  release notes.
+
+The gate's commit is pinned in `.github/workflows/release.yml`, in `uses:`
+and in `gate_ref`. To move it, change both to the same commit.
+
 ## Running the released binaries, without Docker
 
 Everything above is Compose. The release also publishes the bare `dub` binary,
