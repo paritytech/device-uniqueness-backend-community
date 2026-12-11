@@ -8,29 +8,22 @@ Pre-1.0, a breaking change bumps the **minor**. Pin an exact `vX.Y.Z`.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-11
+
 Runtimes this release was tested against:
 
 | chain     | runtime                | spec_version     |
 | --------- | ---------------------- | ---------------- |
 | People    | `next-people-paseo`    | 3006000, 3007000 |
-| People    | `people-polkadot`      | 2005003, 2007001 |
+| People    | `people-polkadot`      | 2007001          |
 | Asset Hub | `next-asset-hub-paseo` | 3006000, 3007000 |
-| Asset Hub | `statemint`            | 2005003, 2007000 |
+| Asset Hub | `statemint`            | 2007000          |
 
-### Changed
-
-- **Supports `next-people-paseo` / `next-asset-hub-paseo` `3007000`
-  (individuality v0.3.7).** People drops the `GameAsInvited` transaction
-  extension along with Game's invites, and its transaction version moves to 8;
-  Asset Hub keeps the gateway limits in `DotnsGateway::Limits` storage, which
-  the writer already reads. The transaction-extension tuple keeps
-  `GameAsInvited`, so a binary pointed at a node still on `3006000` still signs.
-
-- **The edge answers `localhost` unless `GATEWAY_ADDRESS` is set.** Its
-  default site was `identity.dotspark.app`, which is retired; an edge that
-  relied on that default must now set `GATEWAY_ADDRESS` to its domain. The API
-  reference and README point at the reference deployment,
-  `https://identity.parity-prod.parity.io`.
+**Upgrading.** There is one image and one binary for every network: remove
+`DUB_NETWORK` from `.env`, build scripts and Helm values (`global.network`),
+and pull `<tag>`. Set `PEOPLE_RPC_URL` for `invite-tickets-api`. An edge that
+relied on the retired `identity.dotspark.app` default must set
+`GATEWAY_ADDRESS`. Upgrading from 0.10.x, also follow 0.11.0's note.
 
 ### Added
 
@@ -52,23 +45,9 @@ Runtimes this release was tested against:
   - `registration-queue` no longer checks `attest`, which it never submits;
     `username-indexer`, `turn-api` and `invite-tickets-pool` are checked for the
     first time.
-
-**Upgrading.** Set `PEOPLE_SS58_PREFIX` for `username-indexer` (and
-`all-in-one`) before upgrading: `42` on paseo-next-v2 and previewnet, `0` on
-polkadot-test. Without it the indexer refuses to boot.
-
-### Added
-
-- **`ANDROID_SIGNING_DIGEST_PLAYSTORE` and `ANDROID_SIGNING_DIGEST_WEBSITE`
-  take a comma-separated list of SHA-256 fingerprints.** After a Play App
-  Signing key upgrade, Android 16 and lower report the previous certificate
-  and Android 17+ the new one; list both so neither is rejected with
-  `APK_FINGERPRINT_MISMATCH`. Every listed Play digest counts toward
-  `appFromOfficialStore`. The list applies to Play Integrity, key attestation
-  and Widevine evidence alike. Key attestation and Widevine accept a
-  certificate that attests several digests, such as a rotation lineage, when
-  any of them is listed. A single value works as before; a blank or
-  malformed entry (`a,,b`, a trailing comma) fails at boot.
+  - `device-attestation-api` requires `DotnsGateway::AccountNames` on Asset
+    Hub, keyed by account and with the `lite.label` bytes it reads, so a
+    runtime that reshapes it is refused at boot rather than failing each claim.
 
 ### Changed
 
@@ -114,18 +93,6 @@ polkadot-test. Without it the indexer refuses to boot.
   - The boot warning `live runtime and the vendored metadata disagree` is
     gone, with the metadata it compared against. Every connection still logs
     the runtime's `spec_name`, `spec_version` and `transaction_version`.
-- **turn: proof requests queue through a burst instead of failing at once.**
-  A `POST /api/v1/turn/issue-with-proof` that finds every verification slot
-  busy now queues for up to `TURN_PROOF_MAX_WAIT_MS` (default 3000) behind at
-  most `TURN_PROOF_MAX_WAITERS` others (default 1024), instead of 50 ms behind
-  64. When players refresh credentials together before a game, the queue
-  absorbs the burst rather than answering 503. The 503 body and
-  `Retry-After: 1` are unchanged. New metrics: `dub_turn_proof_busy_total{reason}`,
-  `dub_turn_proof_wait_seconds` and `dub_turn_proof_verify_seconds`; saturation
-  also logs one throttled `warn`. Two new examples size the route:
-  `verify_throughput` measures verification cost, and `proof_load` fires many
-  players at `issue-with-proof` with the app's retry policy — see "TURN proof
-  issuance capacity" in `docs/operations.md`.
 
 - **`device-attestation` reads People by name against the live runtime**, as
   it already did Asset Hub: account balances, attestation allowances, name
@@ -159,6 +126,60 @@ polkadot-test. Without it the indexer refuses to boot.
   working unchanged. The Helm chart lists the variable among `all-in-one`'s
   optional secrets, so a `polkadot` values file no longer overrides
   `secretKeys` to drop it.
+
+- **The edge answers `localhost` unless `GATEWAY_ADDRESS` is set.** Its
+  default site was `identity.dotspark.app`, which is retired; an edge that
+  relied on that default must now set `GATEWAY_ADDRESS` to its domain. The API
+  reference and README point at the reference deployment,
+  `https://identity.parity-prod.parity.io`.
+
+## [0.11.0] - 2026-12-10
+
+Runtime versions this release targets:
+
+| build      | People runtime      | spec_version |
+| ---------- | ------------------- | ------------ |
+| `testnet`  | `next-people-paseo` | 3007000      |
+| `polkadot` | `people-polkadot`   | 2005003      |
+
+**Upgrading.** Set `PEOPLE_SS58_PREFIX` for `username-indexer` (and
+`all-in-one`) before upgrading: `42` on paseo-next-v2 and previewnet, `0` on
+polkadot-test. Without it the indexer refuses to boot.
+
+### Added
+
+- **`ANDROID_SIGNING_DIGEST_PLAYSTORE` and `ANDROID_SIGNING_DIGEST_WEBSITE`
+  take a comma-separated list of SHA-256 fingerprints.** After a Play App
+  Signing key upgrade, Android 16 and lower report the previous certificate
+  and Android 17+ the new one; list both so neither is rejected with
+  `APK_FINGERPRINT_MISMATCH`. Every listed Play digest counts toward
+  `appFromOfficialStore`. The list applies to Play Integrity, key attestation
+  and Widevine evidence alike. Key attestation and Widevine accept a
+  certificate that attests several digests, such as a rotation lineage, when
+  any of them is listed. A single value works as before; a blank or
+  malformed entry (`a,,b`, a trailing comma) fails at boot.
+
+### Changed
+
+- **Vendored `testnet` metadata refreshed to v0.3.7.** `testnet` now builds
+  against `next-people-paseo` / `next-asset-hub-paseo` `3007000`
+  (individuality v0.3.7). People drops the `GameAsInvited` transaction
+  extension along with Game's invites, and its transaction version moves to 8;
+  Asset Hub keeps the gateway limits in `DotnsGateway::Limits` storage, which
+  the writer already reads. `3006000` stays in `KNOWN_RUNTIMES`, so a binary
+  pointed at a node that has not upgraded yet still signs.
+- **turn: proof requests queue through a burst instead of failing at once.**
+  A `POST /api/v1/turn/issue-with-proof` that finds every verification slot
+  busy now queues for up to `TURN_PROOF_MAX_WAIT_MS` (default 3000) behind at
+  most `TURN_PROOF_MAX_WAITERS` others (default 1024), instead of 50 ms behind
+  64. When players refresh credentials together before a game, the queue
+  absorbs the burst rather than answering 503. The 503 body and
+  `Retry-After: 1` are unchanged. New metrics: `dub_turn_proof_busy_total{reason}`,
+  `dub_turn_proof_wait_seconds` and `dub_turn_proof_verify_seconds`; saturation
+  also logs one throttled `warn`. Two new examples size the route:
+  `verify_throughput` measures verification cost, and `proof_load` fires many
+  players at `issue-with-proof` with the app's retry policy — see "TURN proof
+  issuance capacity" in `docs/operations.md`.
 
 - **`username-indexer` takes the People SS58 prefix from `PEOPLE_SS58_PREFIX`
   instead of the vendored People metadata.** It is required, with no default,
@@ -209,9 +230,8 @@ polkadot-test. Without it the indexer refuses to boot.
     claim, still being stored when the re-send was checked, is what took them.
   - With no claim in the outbox, a device name in Asset Hub's
     `DotnsGateway::AccountNames` for the candidate is answered the same way.
-    `device-attestation-api` now requires that storage entry on Asset Hub,
-    keyed by account and with the `lite.label` bytes it reads, so a runtime
-    that reshapes it is refused at boot rather than failing each claim.
+    `device-attestation-api` reads that storage entry on Asset Hub, keyed by
+    account, for the `lite.label` bytes.
   - The account is matched by its 32 bytes, whatever SS58 prefix the client
     spelled it with: the same account under two prefixes is one account.
   - An `ASSIGNED` claim whose dotNS half ended `FAILED_TERMINAL`, `EXPIRED` or
@@ -1221,7 +1241,9 @@ same build:
   the literal placeholder `<base64-secret>`, and `turn-api` refuses to boot on
   invalid base64 — so the documented quickstart crash-looped one service.
 
-[Unreleased]: https://github.com/paritytech/device-uniqueness-backend-community/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/paritytech/device-uniqueness-backend-community/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.12.0
+[0.11.0]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.11.0
 [0.10.0]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.10.0
 [0.9.0]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.9.0
 [0.8.2]: https://github.com/paritytech/device-uniqueness-backend-community/releases/tag/v0.8.2
