@@ -45,7 +45,7 @@ create now. See "How the workspace grows" below.
 
 | Concept | Name | Where it lives |
 |---|---|---|
-| generated People Chain (subxt) typed surface | `chain-types` | crate; consumed by device-attestation, username-indexer, invite-tickets |
+| what the services share about the chains: the subxt configs (`PeopleConfig`, `AssetHubConfig`), their transaction-extension tuples, and the types and boot-time check of each role's chain contract (`chain_types::contract`) | `chain-types` | crate; consumed by chain-client, device-attestation, username-indexer, invite-tickets, turn |
 | chain connection / RPC transport + writer signing key | `chain-client` | crate (reconnecting connect + `WriterSigner` + `proxy_target`) |
 | Postgres connection + bootstrap | `postgres` | still a module inside device-attestation / username-indexer |
 | config loading + fail-fast validation | `config` | still a module per service |

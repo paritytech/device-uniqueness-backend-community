@@ -202,8 +202,10 @@ sudo -E docker buildx bake all
 # the environment (migrations run on boot, advisory-locked)
 sudo docker compose up -d --no-build
 
-# the public edge — acquires its certificate on first start
-sudo docker compose -f gateway/docker-compose.yml -p edge up -d
+# the public edge — acquires the certificate for GATEWAY_ADDRESS on first start
+# (unset, it answers only `localhost`)
+sudo GATEWAY_ADDRESS=<your domain> \
+  docker compose -f gateway/docker-compose.yml -p edge up -d
 
 # monitoring — its own project, so an environment restart never stops it
 sudo docker compose -f observability/docker-compose.yml -p observability up -d
