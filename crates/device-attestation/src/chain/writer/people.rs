@@ -128,7 +128,7 @@ impl Lane for People {
             account: &candidate,
             verifier: &runtime.attester,
             identifier_key: &r.identifier_key,
-            // The runtime signs the username up to its `.`, as `base` is.
+            // The runtime signs the device name up to its `.`, as `base` is.
             base: r
                 .full_username
                 .split_once('.')
@@ -216,7 +216,7 @@ impl Lane for People {
                     return Err(WriterError::LeaseLost(Op::Landing));
                 }
                 // A candidate registers once. Whether the chain can say under
-                // which row depends on the runtime: one that keeps usernames
+                // which row depends on the runtime: one that keeps device names
                 // answers "already landed" by the row's own name, so its
                 // verdict is this row's and wins over the outbox. One without
                 // them only shows that the candidate is registered, so a
@@ -847,7 +847,7 @@ mod duplicate_guard_live {
             .await;
         assert_eq!(state(&setup.pool, first).await.0, "ASSIGNED");
 
-        // The second reads as landed too: on a runtime without usernames the
+        // The second reads as landed too: on a runtime without device names the
         // chain only shows that the candidate is registered.
         setup
             .record(

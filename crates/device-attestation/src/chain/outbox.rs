@@ -511,11 +511,11 @@ where
     Ok(done.rows_affected() == 1)
 }
 
-/// The username of a row other than `id` that is `ASSIGNED` to
+/// The device name of a row other than `id` that is `ASSIGNED` to
 /// `candidate_account_id`'s account, if any.
 ///
 /// The writer reads it before it assigns a People row on a runtime that keeps
-/// no usernames. There, what the chain shows is only that the candidate is
+/// no device names. There, what the chain shows is only that the candidate is
 /// registered, not under which row; and `PeopleLite::AlreadyRegistered` says
 /// the same. A candidate that another row already holds is that row's, so this
 /// one is a duplicate.

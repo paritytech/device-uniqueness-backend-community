@@ -130,7 +130,7 @@ pub(crate) struct ConsumerRegistration<'a> {
     pub verifier: &'a [u8; 32],
     /// The 65-byte communication identifier key.
     pub identifier_key: &'a [u8],
-    /// The username base, without the `.` and the discriminator. Format `1`
+    /// The device name's base, without the `.` and the discriminator. Format `1`
     /// only.
     pub base: &'a str,
     /// The reserved personhood name, if any. Format `1` only.
@@ -142,7 +142,7 @@ pub(crate) struct ConsumerRegistration<'a> {
 /// `LiteConsumerRegistrationParams::signing_payload` does:
 ///
 /// - `1`: `(account, verifier, identifier_key, base, reserved_username)`
-///   SCALE-encoded. The runtime signs the username up to its `.`, so the
+///   SCALE-encoded. The runtime signs the device name up to its `.`, so the
 ///   discriminator the backend picks later is not covered.
 /// - `2`: `(account, verifier, identifier_key)` SCALE-encoded.
 ///

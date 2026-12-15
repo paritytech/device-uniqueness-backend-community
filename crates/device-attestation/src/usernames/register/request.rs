@@ -35,10 +35,10 @@ const PATTERN_HEX_STRING: &str = "^(0x)?[a-fA-F0-9]+$";
                    `400` naming that field; past that, every format failure is reported at once."
 )]
 pub struct RegisterRequest {
-    /// SS58 beneficiary account that will own the username.
+    /// SS58 beneficiary account that will own the device name.
     #[schema(example = "5FbRAkhDvNVecNzHLFxBNXFXNwvBaV69S1W3nfBbnxYypkkT")]
     candidate_account_id: String,
-    /// Base username (lowercase ASCII letters, 6..=29 chars).
+    /// Device-name base (lowercase ASCII letters, 6..=29 chars).
     #[schema(example = "tallesx")]
     username: String,
     /// Optional two-digit suffix, e.g. `"07"`; random-free if omitted.
@@ -64,10 +64,10 @@ pub struct RegisterRequest {
     #[schema(example = "0x...65 bytes...")]
     identifier_key: String,
     /// The format of the payloads this claim's signatures cover. Omitted
-    /// means `1`. `1`: `consumerRegistrationSignature` covers the username
+    /// means `1`. `1`: `consumerRegistrationSignature` covers the device name
     /// base and the reserved name. `2`: it covers `(account, verifier,
     /// identifierKey)` only, for a People runtime whose `PeopleLite.attest`
-    /// takes no username. The `candidateSignature` message is the same in
+    /// takes no device name. The `candidateSignature` message is the same in
     /// both. Intake takes only the version the connected People runtime
     /// accepts; any other is a 400 on this field before anything is stored.
     #[serde(default = "default_payload_version")]

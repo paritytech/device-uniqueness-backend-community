@@ -21,7 +21,7 @@ pub struct Config {
     /// Asset Hub RPC endpoint, read for `LiteLabelOwner` (availability and
     /// the intake's digit choice). Must be the Asset Hub of the network
     /// `people_rpc_url` names. Required: once the People runtime keeps no
-    /// usernames, Asset Hub is the only place a name lives.
+    /// device names, Asset Hub is the only place a name lives.
     pub asset_hub_rpc_url: String,
     /// Attester authority: published by `GET /api/v1/attester` as `0x`+hex and
     /// attested as by device-attestation-chain-writer, from one shared value.
@@ -99,7 +99,7 @@ pub struct Config {
     /// Legacy `GOOGLE_CREDENTIALS` service account (base64 JSON) for the
     /// temporary `decodeIntegrityToken` fallback. Delete with the fallback.
     pub google_credentials: Option<crate::auth::play_integrity::google::GoogleCredentials>,
-    /// Apple DeviceCheck (iOS uniqueness at username claim). `None` while
+    /// Apple DeviceCheck (iOS uniqueness at device-name claim). `None` while
     /// `DEVICE_CHECK_IOS_ENABLED=false`; required key material otherwise.
     pub device_check: Option<DeviceCheckConfig>,
     /// Widevine dedup gate; `None` while `WIDEVINE_DEDUP_ENABLED=false`, in

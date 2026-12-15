@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="960" height="480" viewBox="0 0 960 480" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="edge-routing-title edge-routing-desc" id="edge-routing-root">
+        <title id="edge-routing-title">The edge: path routing to per-environment upstreams</title>
+        <desc id="edge-routing-desc">Caddy, in its own edge compose project, takes Internet traffic on ports 80 and 443 and routes it by path to each environment&#x27;s ENV_ID-suffixed upstreams: search and proof-of-compute to username-indexer, invitation tickets to invite-tickets-api, TURN to turn-api, notify to the shared notify-relay, /docs to the API reference, and everything else to device-attestation-api.</desc>
+        <defs>
+      <style>#edge-routing-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #edge-routing-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #edge-routing-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#edge-routing-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="edge-routing-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="edge-routing-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="edge-routing-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <text x="592" y="52" fill="#5a6580" font-size="7" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.14em">UPSTREAM  ·  PATHS ROUTED TO IT</text>
+        <path d="M192,256 H288" fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#edge-routing-arrow-link)"/>
+        <path d="M448,96 H592" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#edge-routing-arrow)"/>
+        <path d="M448,160 H592" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#edge-routing-arrow)"/>
+        <path d="M448,224 H592" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#edge-routing-arrow)"/>
+        <path d="M448,288 H592" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#edge-routing-arrow)"/>
+        <path d="M448,352 H592" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#edge-routing-arrow)"/>
+        <path d="M448,416 H592" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#edge-routing-arrow)"/>
+        <rect x="64" y="232" width="128" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="64" y="232" width="128" height="48" rx="6" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="128" y="253" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Internet</text>
+        <text x="128" y="266" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">:80 / :443</text>
+        <rect x="288" y="72" width="160" height="368" rx="6" fill="#f5f5f5"/>
+        <rect x="288" y="72" width="160" height="368" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+        <text x="368" y="253" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">caddy</text>
+        <text x="368" y="266" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">project: edge</text>
+        <rect x="592" y="72" width="304" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="592" y="72" width="304" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="744" y="93" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">username-indexer-ENV_ID</text>
+        <text x="744" y="106" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">/api/v1/usernames/search*, /api/v1/poc*</text>
+        <rect x="592" y="136" width="304" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="592" y="136" width="304" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="744" y="157" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">invite-tickets-api-ENV_ID</text>
+        <text x="744" y="170" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">/api/v1/invitation-ticket/*</text>
+        <rect x="592" y="200" width="304" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="592" y="200" width="304" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="744" y="221" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">turn-api-ENV_ID</text>
+        <text x="744" y="234" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">/api/v1/turn/*</text>
+        <rect x="592" y="264" width="304" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="592" y="264" width="304" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="744" y="285" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">notify-relay (shared)</text>
+        <text x="744" y="298" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">/api/v1/notify*</text>
+        <rect x="592" y="328" width="304" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="592" y="328" width="304" height="48" rx="6" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
+        <text x="744" y="349" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">docs/api-reference</text>
+        <text x="744" y="362" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">/docs*</text>
+        <rect x="592" y="392" width="304" height="48" rx="6" fill="#f5f5f5"/>
+        <rect x="592" y="392" width="304" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="744" y="413" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">device-attestation-api-ENV_ID</text>
+        <text x="744" y="426" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">everything else</text>
+      </svg>

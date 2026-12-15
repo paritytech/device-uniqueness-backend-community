@@ -39,7 +39,7 @@ pub struct AppState {
     pub device_check: Option<Arc<device_check::Client>>,
 }
 
-/// Lets the usernames surface use `http-common`'s `AuthSubject` extractor
+/// Lets the device-name routes use `http-common`'s `AuthSubject` extractor
 /// (the frozen 401 trio) against this issuer's own verifying key.
 impl http_common::HasJwtVerifier for AppState {
     fn jwt_verifier(&self) -> &jwt_verify::Verifier {

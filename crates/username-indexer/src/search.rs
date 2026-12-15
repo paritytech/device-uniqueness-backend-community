@@ -51,14 +51,14 @@ pub struct SearchQuery {
     pub cursor: Option<String>,
 }
 
-/// One assigned username in the shipping mobile response shape.
+/// One assigned name in the shipping mobile response shape.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchUsername {
     /// People Chain account encoded as SS58.
     #[schema(example = "5Example")]
     pub account_id: String,
-    /// The username exactly as the chain holds it: the full username when
+    /// The name exactly as the chain holds it: the full (personhood) name when
     /// present, otherwise the device name with its suffix unchanged
     /// (`alice.06`, never `alice.6` — the padded form is the only one
     /// `UsernameOwnerOf` answers to).
@@ -81,7 +81,8 @@ pub struct SearchUsername {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResponse {
-    /// Assigned usernames in deterministic continuation order.
+    /// Assigned names (device names, or full personhood names where an account
+    /// has one) in deterministic continuation order.
     pub usernames: Vec<SearchUsername>,
     /// Opaque cursor for the next page, or null when exhausted.
     pub next_cursor: Option<String>,
@@ -112,7 +113,7 @@ struct SearchRow {
     cursor: Cursor,
 }
 
-/// Search assigned usernames using a stable, deterministic continuation tuple.
+/// Search assigned names using a stable, deterministic continuation tuple.
 ///
 /// Takes the raw query-parameter map so a validation failure can report every
 /// failing rule, not just the first. Rows whose `identifier_key` predates
@@ -135,7 +136,7 @@ pub async fn search(
     // client pages full. The projection itself stays an unfiltered mirror.
     //
     // TODO: remove that predicate (and the pre-RFC-0004-row expectation in
-    // `tests/pagination_live.rs`) once no assigned usernames carry such a key.
+    // `tests/pagination_live.rs`) once no assigned device names carry such a key.
     let rows = sqlx::query(
         "SELECT account_id, account_id_ss58,
                 display_username AS wire_username,

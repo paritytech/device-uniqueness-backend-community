@@ -94,8 +94,8 @@ pub(crate) enum Unindexable {
 
 /// The projection row for `account`'s labels.
 ///
-/// The device-name label is the username, and the full label shadows it for display,
-/// as on People. The chat key is the identifier key DUB registered with: the
+/// The `lite` label holds the device name, and the `full` label (a personhood
+/// name) shadows it for display, as on People. The chat key is the identifier key DUB registered with: the
 /// device-name label's, or the full label's when the device-name one was never recorded.
 pub(crate) fn assigned_username(
     account: [u8; 32],

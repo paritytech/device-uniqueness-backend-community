@@ -9,7 +9,7 @@ use axum::{
 pub use http_common::FieldError;
 use serde_json::json;
 
-/// A usernames handler error mapped to its HTTP response.
+/// A device-name handler error mapped to its HTTP response.
 #[derive(Debug, thiserror::Error)]
 pub enum UsernamesError {
     #[error("rate limited")]

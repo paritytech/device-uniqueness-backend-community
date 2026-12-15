@@ -537,9 +537,9 @@ pub fn status_in_snapshot(snapshot: &[QueuedEntry], subject: &str) -> Option<Que
 #[utoipa::path(
     get,
     path = "/api/v1/registration/queue",
-    tag = "Usernames",
+    tag = "Device names",
     security(("bearer_jwt" = [])),
-    description = "Queue standing for the caller's pending username claim. This route exists only \
+    description = "Queue standing for the caller's pending device-name claim. This route exists only \
       on deployments with the registration queue enabled (`QUEUE_ENABLED`); with the queue \
       disabled the path serves the standard plain-text 404. Clients should treat ANY 404 here as \
       \"not (or no longer) queued\" and assume the registration is proceeding — queued claims keep \
@@ -565,7 +565,7 @@ pub async fn status(
     State(state): State<AppState>,
     auth: AuthSubject,
 ) -> UsernamesResult<Json<QueueStatusResponse>> {
-    // Subject-keyed like the rest of the authenticated usernames surface, but
+    // Subject-keyed like the rest of the authenticated device-name routes, but
     // its own bucket: each hit is O(queue) work, and polling here must not
     // eat the claim path's quota.
     let key = format!("/api/v1/registration/queue:{}", auth.subject);

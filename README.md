@@ -13,7 +13,7 @@
 > deployed the code in its amended form, not Parity.
 
 A Rust backend that proves a device is a distinct physical device, and registers
-a username for it on Polkadot's People Chain — plus the sibling services a
+a device name for it on Polkadot's People Chain — plus the sibling services a
 consumer app tends to need around that. It is a **reference blueprint**: fork it,
 point it at whichever network you want, deploy it under whatever name you want.
 
@@ -26,7 +26,7 @@ each of which deploys independently behind a single-URL
 [gateway](gateway/Caddyfile):
 
 - **`device-attestation-api`** — the auth handshake (challenge → hardware
-  attestation → JWT + refresh), username registration gated on device uniqueness
+  attestation → JWT + refresh), device-name registration gated on device uniqueness
   (`POST /api/v1/usernames`, availability, queue status), the
   attester key, JWKS, health. Verifies Apple App Attest and Android Play
   Integrity / key attestation.
@@ -34,7 +34,7 @@ each of which deploys independently behind a single-URL
   the reservation outbox onto the chain.
 - **`registration-queue`** — a single-instance queue advancer; while
   `QUEUE_ENABLED` is on, it is the only path out of the registration queue.
-- **`username-indexer`** — a username projection with public prefix search,
+- **`username-indexer`** — a device-name projection with public prefix search,
   plus an optional proof-of-compute gate on that search. Finalized state is
   authoritative; the unfinalized window is indexed speculatively on top of it so
   a new registration is searchable a finality trail sooner.
@@ -48,6 +48,11 @@ Plus **`voucher-mint`**, an operator CLI for minting registration vouchers
 
 Registration can additionally claim a **dotNS** label on Asset Hub, as a second
 independent state machine alongside the People Chain registration.
+
+![DUB overview: the app reaches the HTTP services through the edge; services keep claims in Postgres, single-instance workers sign transactions to People Chain and Asset Hub, and the services read both chains](docs/diagrams/readme-overview.svg)
+
+The [maintainer handbook](docs/maintainers.md#the-system-in-five-minutes)
+walks through it in five minutes, with the life of a registration end to end.
 
 ## What it does not do
 
@@ -136,6 +141,7 @@ secret boundaries the compose file enforces and why they are worth keeping.
 
 | | |
 | --- | --- |
+| **Taking over maintenance: start here** — overview, glossary, recipes, recurring duties, releases | [docs/maintainers.md](docs/maintainers.md) |
 | Design, scope, service boundaries, data-flow invariants | [docs/architecture.md](docs/architecture.md) |
 | Standing it up and running it | [docs/operations.md](docs/operations.md) |
 | HTTP API reference (generated from the code) | [docs/api-reference/](docs/api-reference/) |

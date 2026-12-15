@@ -931,7 +931,7 @@ pub(super) const FINALIZE_TIMEOUT: &str = "finalization timed out";
 /// The registration call is `PeopleLite.attest`, and its reservation leg runs
 /// in `Resources`. When either pallet rejects the call in an included block,
 /// it has checked this row's own payload or candidate: a signature, the ring
-/// key, the account, the username, the reservation. Submitting the same bytes
+/// key, the account, the device name, the reservation. Submitting the same bytes
 /// again gets the same answer and costs another fee. So by default a row
 /// rejected by one of these pallets fails on the first pass, including for
 /// errors a future runtime adds, unless the error is listed in

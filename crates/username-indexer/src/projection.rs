@@ -5,7 +5,7 @@ use sqlx::{PgPool, Postgres, Row as _, Transaction};
 
 use crate::ss58;
 
-/// A decoded assigned username ready for persistence.
+/// A decoded assigned device name ready for persistence.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AssignedUsername {
     pub account_id: [u8; 32],
@@ -20,7 +20,7 @@ pub struct AssignedUsername {
     /// Decimal suffix after the last dot.
     pub lite_digits: String,
     pub full_username: Option<String>,
-    /// Username shown by the API.
+    /// Device name shown by the API.
     pub display_username: String,
     pub snapshot_hash: [u8; 32],
     pub snapshot_number: u64,
@@ -31,7 +31,7 @@ pub struct AssignedUsername {
 /// Public so the live-PG suite can contend on the real lock.
 pub const PROJECTION_LOCK_ID: i64 = 0x7573_6572_6E61_6D65;
 
-/// Malformed consumer username data.
+/// Malformed device-name data.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub(crate) enum DecodeError {
     #[error("device name is not valid UTF-8")]
@@ -42,12 +42,12 @@ pub(crate) enum DecodeError {
     LiteFormat,
     #[error("full username must not be empty")]
     EmptyFull,
-    /// A username contained a NUL byte, which Postgres `text` cannot store.
+    /// A device name contained a NUL byte, which Postgres `text` cannot store.
     #[error("username contains a NUL byte")]
     NulByte,
 }
 
-/// Decode an account's raw username fields into an [`AssignedUsername`].
+/// Decode an account's raw device-name fields into an [`AssignedUsername`].
 pub(crate) fn decode_username(
     account_id: [u8; 32],
     identifier_key: [u8; 65],

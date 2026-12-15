@@ -85,7 +85,7 @@ pub async fn voucher_state(pool: &PgPool, key: &str) -> Result<VoucherState, sql
 /// Why an INSTANT redeem failed.
 #[derive(Debug, thiserror::Error)]
 pub enum RedeemError {
-    /// The full username was taken concurrently; the voucher is NOT consumed.
+    /// The device name was taken concurrently; the voucher is NOT consumed.
     #[error("username already taken")]
     Conflict,
     /// The voucher stopped being redeemable between the state read and the
@@ -105,7 +105,7 @@ pub enum RedeemError {
 ///
 /// The burn is a conditional UPDATE (`used_at IS NULL AND expires_at >
 /// now()`), so a concurrent redeem of the same key loses cleanly; the
-/// reservation insert shares the transaction, so a username conflict rolls
+/// reservation insert shares the transaction, so a device-name conflict rolls
 /// the burn back and the voucher stays redeemable.
 ///
 /// A candidate that already holds a live claim, read under the candidate lock

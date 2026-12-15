@@ -32,7 +32,7 @@ of `{ field, message }` when the failure is per-field validation."
         (name = "Liveness & Readiness", description = "Process, liveness, and readiness probes."),
         (name = "Discovery", description = "Public keyset and attester authority."),
         (name = "Authentication", description = "The attestation → JWT handshake."),
-        (name = "Usernames", description = "Availability reads and registration intake.")
+        (name = "Device names", description = "Availability reads and registration intake.")
     ),
     paths(
         crate::http::health::healthcheck,

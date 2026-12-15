@@ -35,11 +35,11 @@ use self::error::{UsernamesError, UsernamesResult};
 
 const MIN_BASE_LEN: usize = 6;
 
-/// Maximum base-username length
+/// Maximum device-name base length
 /// (`MAX_USERNAME_LENGTH - N_USERNAME_DIGITS - 1`).
 pub(crate) const MAX_BASE_LEN: usize = 29;
 
-/// Base-username rules, shared by the read and write paths so they can't
+/// Device-name base rules, shared by the read and write paths so they can't
 /// disagree: length 6..=29, lowercase ASCII letters.
 fn is_valid_base(base: &str) -> bool {
     (MIN_BASE_LEN..=MAX_BASE_LEN).contains(&base.len())
@@ -58,7 +58,7 @@ pub(crate) fn available_digits(taken: &BTreeSet<u8>) -> Vec<u8> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Reservation {
     /// On People, for a runtime that keeps personhood names. `None` after
-    /// the username removal took that state out of `Resources`.
+    /// the device-name removal took that state out of `Resources`.
     pub people: Option<ReservationState>,
     /// On the dotNS contracts on Asset Hub, which the gateway forwards every
     /// reservation to.
@@ -77,7 +77,7 @@ impl Reservation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ClaimState {
     /// Discriminators `00..=99` taken under this base: on Asset Hub, on People
-    /// while its runtime keeps usernames, or by a row still in the outbox.
+    /// while its runtime keeps device names, or by a row still in the outbox.
     pub taken: BTreeSet<u8>,
     /// The bare base as a personhood name.
     pub reservation: Reservation,
@@ -92,7 +92,7 @@ impl ClaimState {
 }
 
 /// Folds the reads about one base into one [`ClaimState`]. `people` is `None`
-/// when the People runtime keeps no usernames.
+/// when the People runtime keeps no device names.
 #[must_use]
 fn claim_state_of(
     people: Option<BaseState>,
@@ -113,7 +113,7 @@ fn claim_state_of(
 }
 
 /// The shape of the connected People runtime's `attest`, which says whether
-/// `Resources` still keeps usernames.
+/// `Resources` still keeps device names.
 pub(crate) fn attest_shape_at(at: &PeopleAt) -> UsernamesResult<AttestShape> {
     AttestShape::try_from(at.metadata_ref()).map_err(UsernamesError::from)
 }
@@ -208,7 +208,7 @@ pub(crate) async fn reservation_state(
     Ok(Reservation { people, dotns })
 }
 
-/// Subject-keyed rate limit for the authenticated usernames surface (never
+/// Subject-keyed rate limit for the authenticated device-name routes (never
 /// IP — the CGNAT postmortem). Renders the 429 with `Retry-After`.
 pub(crate) async fn check_rate_limit(state: &AppState, subject: &str) -> UsernamesResult<()> {
     let key = format!("/api/v1/usernames:{subject}");

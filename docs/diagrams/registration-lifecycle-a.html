@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Life of a registration, part 1: intake</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Sequence · registration, part 1 of 3</p>
+    <h1>Life of a registration, part 1: intake</h1>
+    <div class="diagram-container">
+<svg viewBox="0 0 960 512" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="registration-lifecycle-a-title registration-lifecycle-a-desc">
+<title id="registration-lifecycle-a-title">Life of a registration, part 1: intake</title>
+<desc id="registration-lifecycle-a-desc">Steps 1 to 7: the app attests the device and gets a JWT, checks the attester and name availability, then posts a signed claim that device-attestation-api verifies, stores as QUEUED or RESERVED, and answers with 202 at once.</desc>
+<defs>
+<marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+<marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+<marker id="arrow-ink" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2d3142"/></marker>
+<marker id="arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="120" y1="96" x2="120" y2="424" stroke="rgba(45,49,66,0.22)" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="520" y1="96" x2="520" y2="424" stroke="rgba(45,49,66,0.22)" stroke-width="1" stroke-dasharray="3,3"/>
+<line x1="832" y1="96" x2="832" y2="424" stroke="rgba(45,49,66,0.22)" stroke-width="1" stroke-dasharray="3,3"/>
+<rect x="516" y="136" width="8" height="40" fill="#f5f5f5"/>
+<rect x="516" y="136" width="8" height="40" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+<rect x="516" y="256" width="8" height="136" fill="#f5f5f5"/>
+<rect x="516" y="256" width="8" height="136" fill="rgba(45,49,66,0.06)" stroke="#4f5d75" stroke-width="0.8"/>
+<path d="M120,136 H516" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M516,176 H120" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+<path d="M120,216 H520" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M120,256 H516" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M524,288 H552 V312 H524" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M524,352 H832" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M516,392 H120" fill="none" stroke="#bf4520" stroke-width="1" stroke-dasharray="5,4" marker-end="url(#arrow-accent)"/>
+<rect x="158" y="116" width="320" height="12" rx="2" fill="#f5f5f5"/>
+<text x="318" y="125" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">POST /auth/challenges, then /auth/token (device attestation)</text>
+<rect x="264" y="156" width="108" height="12" rx="2" fill="#f5f5f5"/>
+<text x="318" y="165" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">JWT + refresh token</text>
+<rect x="212" y="196" width="216" height="12" rx="2" fill="#f5f5f5"/>
+<text x="320" y="205" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">GET /attester, POST /usernames/available</text>
+<rect x="222" y="236" width="192" height="12" rx="2" fill="#f5f5f5"/>
+<text x="318" y="245" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">POST /usernames (JWT, signed claim)</text>
+<rect x="562" y="288" width="216" height="24" rx="2" fill="#f5f5f5"/>
+<text x="670" y="298" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">verify signatures, one-name-per-account,</text>
+<text x="670" y="308" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">digits, reservation, device gates</text>
+<rect x="536" y="332" width="284" height="12" rx="2" fill="#f5f5f5"/>
+<text x="678" y="341" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">insert row (QUEUED if the queue is on, else RESERVED)</text>
+<rect x="282" y="372" width="72" height="12" rx="2" fill="#f5f5f5"/>
+<text x="318" y="381" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.02em">202 alice.07</text>
+<rect x="64" y="40" width="112" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="64" y="40" width="112" height="56" rx="6" fill="rgba(79,93,117,0.10)" stroke="#5a6580" stroke-width="1"/>
+<rect x="72" y="46" width="24" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+<text x="84" y="55" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">APP</text>
+<text x="120" y="73.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">App</text>
+<text x="120" y="86.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">client</text>
+<rect x="424" y="40" width="192" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="424" y="40" width="192" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="432" y="46" width="24" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+<text x="444" y="55" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+<text x="520" y="73.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">device-attestation-api</text>
+<text x="520" y="86.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">HTTP</text>
+<rect x="744" y="40" width="176" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="744" y="40" width="176" height="56" rx="6" fill="rgba(45,49,66,0.05)" stroke="#4f5d75" stroke-width="1"/>
+<rect x="752" y="46" width="20" height="12" rx="2" fill="transparent" stroke="rgba(79,93,117,0.40)" stroke-width="0.8"/>
+<text x="762" y="55" fill="#5a6580" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">DB</text>
+<text x="832" y="73.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">device_attestation</text>
+<text x="832" y="86.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">DB</text>
+<circle cx="136" cy="136" r="8" fill="#f5f5f5" stroke="#4f5d75" stroke-width="0.8"/>
+<text x="136" y="139" fill="#2d3142" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1</text>
+<circle cx="500" cy="176" r="8" fill="#f5f5f5" stroke="#4f5d75" stroke-width="0.8"/>
+<text x="500" y="179" fill="#2d3142" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">2</text>
+<circle cx="136" cy="216" r="8" fill="#f5f5f5" stroke="#4f5d75" stroke-width="0.8"/>
+<text x="136" y="219" fill="#2d3142" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">3</text>
+<circle cx="136" cy="256" r="8" fill="#f5f5f5" stroke="#4f5d75" stroke-width="0.8"/>
+<text x="136" y="259" fill="#2d3142" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">4</text>
+<circle cx="500" cy="288" r="8" fill="#f5f5f5" stroke="#4f5d75" stroke-width="0.8"/>
+<text x="500" y="291" fill="#2d3142" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">5</text>
+<circle cx="540" cy="352" r="8" fill="#f5f5f5" stroke="#4f5d75" stroke-width="0.8"/>
+<text x="540" y="355" fill="#2d3142" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">6</text>
+<circle cx="500" cy="392" r="8" fill="#f5f5f5" stroke="#bf4520" stroke-width="0.8"/>
+<text x="500" y="395" fill="#2d3142" font-size="7.5" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">7</text>
+<line x1="40" y1="448" x2="920" y2="448" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<text x="40" y="464" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+<line x1="40" y1="480" x2="64" y2="480" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<text x="72" y="483" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Call</text>
+<line x1="124" y1="480" x2="148" y2="480" stroke="#4f5d75" stroke-width="1.2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+<text x="156" y="483" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Return</text>
+<line x1="216" y1="480" x2="240" y2="480" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+<text x="248" y="483" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Headline step</text>
+<circle cx="356" cy="480" r="7" fill="#f5f5f5" stroke="#4f5d75" stroke-width="0.8"/>
+<text x="356" y="483" fill="#2d3142" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">1</text>
+<text x="376" y="483" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Step number (continues across parts)</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

@@ -5,8 +5,8 @@
 //!
 //! One row per pseudonymized physical device, `UNIQUE (device_hmac)`; the raw
 //! `deviceId` never reaches this table. `PENDING` is reserved in the same
-//! transaction as the username reservation, becomes `CONSUMED` on on-chain
-//! success (clearing `reservation_id`, so no permanent device→username link),
+//! transaction as the device-name reservation, becomes `CONSUMED` on on-chain
+//! success (clearing `reservation_id`, so no permanent device→device-name link),
 //! and is deleted on terminal failure so the device can claim again.
 
 use sqlx::PgPool;
@@ -69,7 +69,7 @@ where
 /// Mark the reservation's `PENDING` device record `CONSUMED` (on-chain
 /// success) and clear `reservation_id` — once the claim has landed, the
 /// table remembers only that the device used its free slot, never which
-/// username it registered. Reservations without a pending Widevine record are
+/// device name it registered. Reservations without a pending Widevine record are
 /// successful no-ops.
 pub async fn consume_for_reservation<'e, E>(
     executor: E,

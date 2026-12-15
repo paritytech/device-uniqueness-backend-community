@@ -19,7 +19,7 @@ pub use self::state::AppState;
 use crate::poc::Puzzle;
 use crate::search::{SearchQuery, SearchResponse};
 
-/// Assemble health endpoints and the public username read API.
+/// Assemble health endpoints and the public device-name read API.
 ///
 /// The rate limiter wraps the search route (health stays unthrottled) with the
 /// proof-of-compute gate inside it; with `POC_ENABLED=false` the gate is a
@@ -103,11 +103,11 @@ pub(crate) async fn issue_puzzle(
     (axum::http::StatusCode::CREATED, Json(puzzle))
 }
 
-/// Public prefix search over the finalized username projection.
+/// Public prefix search over the finalized device-name projection.
 #[utoipa::path(
     get,
     path = "/api/v1/usernames/search",
-    tag = "Usernames",
+    tag = "Device names",
     params(
         SearchQuery,
         ("Authorization" = Option<String>, Header,

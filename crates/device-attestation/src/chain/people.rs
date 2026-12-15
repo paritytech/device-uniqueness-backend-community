@@ -91,13 +91,13 @@ impl ReservationState {
     }
 }
 
-/// Everything under one base username that decides whether a claim can land, checked at a
+/// Everything under one device-name base that decides whether a claim can land, checked at a
 /// single block.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BaseState {
     /// Discriminators `00..=99` already owned under this base.
     pub taken: BTreeSet<u8>,
-    /// The bare base is owned as a personhood username.
+    /// The bare base is owned as a personhood name.
     pub full_name_owned: bool,
     /// Accounts queued for the bare base.
     pub queue_len: u32,
@@ -172,7 +172,7 @@ impl PeopleChain {
 
     /// Proves the node serves `state_queryStorageAt`, which every batched read
     /// here relies on. The key is `PeopleLite::AttestationAllowance`, which
-    /// exists before and after the username removal.
+    /// exists before and after the device-name removal.
     pub async fn health(&self) -> anyhow::Result<()> {
         let at = self
             .client
@@ -341,7 +341,7 @@ impl PeopleChain {
     /// candidate, keyed by name, at the current block. The writer's "already
     /// landed" read.
     ///
-    /// A runtime whose `attest` takes the username records it in
+    /// A runtime whose `attest` takes the device name records it in
     /// `Resources::UsernameOwnerOf`, so the name is the key and its owner may
     /// be someone else. One without it records only the consumer, so a claim
     /// has landed once its candidate is in `Resources::Consumers`. The shape

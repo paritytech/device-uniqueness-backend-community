@@ -7,10 +7,11 @@ doc before non-trivial work.
 ## Orientation
 
 Device Uniqueness Backend — a **Rust** backend that proves a device is a distinct physical device
-and registers a username for it on Polkadot's People Chain, built as isolated services. It is a
+and registers a device name for it on Polkadot's People Chain, built as isolated services. It is a
 reference implementation, not a hardened production build (see `README.md`). Context lives in docs,
 not here:
 
+- **Overview, glossary, recipes, recurring duties, release steps, access list** → `docs/maintainers.md`
 - **Architecture, scope, service boundaries, naming, and data-flow invariants** → `docs/architecture.md`
 - **Public API reference** → `docs/api-reference/`
 - **Deploy / operations** → `docs/operations.md`
@@ -23,6 +24,14 @@ The **code is the source of truth**; the docs must be kept in sync with it. When
   It carries **no delivery status** (no "exists"/"pending"/"in flight", no dated demo notes) — it
   describes the system as designed, so only a design change touches it.
 - Deploying it, running it, or diagnosing it → `docs/operations.md`.
+- How a maintainer works on it (recipes, feature flags, recurring duties, the release flow, external
+  access) → `docs/maintainers.md`.
+- The docs' diagrams (state machines, sequences, the topology) are SVGs in `docs/diagrams/`, each
+  exported from the `.html` beside it. A change to a state, transition, route or service updates the
+  diagram that draws it, not just the prose around it: edit the `.html`, then re-export the `.svg`
+  with `just diagrams` (`scripts/export_svg.py`, vendored from the diagram-design skill; it exports
+  with system fonts because GitHub renders the SVG through `<img>`, which loads no web fonts).
+  Never hand-edit the `.svg`.
 - Commands, conventions, config, workspace layout, or gotchas → this file.
 - **Public HTTP surface** (routes, request/response fields, status codes, examples) → the API reference is **generated from the code**, not hand-written. Annotate the handler with `#[utoipa::path(...)]` and its bodies with `#[derive(ToSchema)]`; register new handlers in the `paths(...)` list and new types in `components(schemas(...))` in `crates/<service>/src/openapi.rs`; then run `just openapi` and commit the regenerated `docs/api-reference/{openapi.json,index.html}` in the same change. Never hand-edit those two files (a test enforces this — see Gotchas). Edit the page **design** in `docs/api-reference/template.html` (the `<!--@NAV-->` / `<!--@ENDPOINTS-->` placeholders are filled by the generator).
 
@@ -66,7 +75,7 @@ Thirteen crates today (plans may add more independently-deployable service crate
 - `jwt-verify` — the cross-service auth contract: JWKS parsing, Ed25519 signing and verification, claims. It holds **both** halves, but only `device-attestation` is given `JWT_ED25519_SECRET`, so it is the only process that can construct the issuer; every other service builds a verifier from public key material alone. (The crate name predates the issuer moving in.)
 - `http-common` — shared axum primitives: the one JSON error envelope every service renders (`{error}`, plus a `fields` array of `{field, message}` on per-field validation failures), the JWT extractor, rate limiter, health, middleware stack, the `bearer_jwt` OpenAPI scheme every `ApiDoc` installs (`openapi::BearerJwt`), Google service-account access tokens (`google`, for Play Integrity and FCM), and fail-fast env helpers; consumed by device-attestation, invite-tickets, turn, notifications and username-indexer. Also holds the two things **every** process installs: the metrics exporter (`metrics::spawn`) and the log subscriber (`telemetry::init`).
 - `device-attestation` — the device attestation service (lib + the `voucher-mint` CLI; roles `device-attestation-api`, `device-attestation-chain-writer`, and the `registration-queue` advancer — with `QUEUE_ENABLED` on, its promotion is the only queue exit: down, claims park as `QUEUED` and the writer raises a stranded-queue warning).
-- `username-indexer` — username indexer + search service.
+- `username-indexer` — device-name indexer + search service.
 - `invite-tickets` — synchronous invitation-credential claim service, the route the shipping apps call (lib; roles `invite-tickets-api` and `invite-tickets-pool`). `all-in-one` mounts it only when `INVITE_TICKETS_DATABASE_URL` is set.
 - `turn` — stateless TURN credential issuer over a selectable provider (`TURN_PROVIDER`): **Cloudflare Realtime TURN** (default — one credential fetched per request, last good response cached for the duration of an outage) or a self-hosted **coturn** relay (credential computed locally from a shared HMAC secret). Only the selected provider's env vars are read, and setting `TURN_SECRET` while the provider is `cloudflare` is refused at boot. Lib; role `turn-api`. No DB; when proof issuance is enabled, each environment's process maintains a read-only root cache from its own People Chain.
 - `notifications` — thin `/api/v1/notify` relay (verify-only Ed25519 JWT, stateless, DB-free, per-subject rate limited; role `notify-relay`) with optional iOS APNs + Android FCM providers.
@@ -94,6 +103,7 @@ Each service's boundary, persistence, endpoints, and data-flow invariants are in
 - Single test: `cargo test -p device-attestation <name>` (or `-p chain-types`, `-p username-indexer`).
 - `just deny` — `cargo-deny` audit; **not** in `just check`, needs `cargo install cargo-deny`.
 - `just routes` — regenerate the committed edge config (the `(routes)` snippet in `gateway/Caddyfile`) from `crates/dub/src/routes/table.rs`. The same table also emits Traefik rules via `table::chart_routes()` for anyone fronting the services with Traefik; that one is not a committed artifact.
+- `just diagrams` — re-export every `docs/diagrams/*.svg` from the `.html` beside it (`scripts/export_svg.py`, stdlib Python only).
 - `just openapi` — regenerate the committed API reference (`docs/api-reference/openapi.json` + `index.html`) from the `#[utoipa::path]` annotations. Run after any change to a route, request/response type, status code, or example.
 - Images: **ONE image, `$IMAGE_REPO:$IMAGE_TAG`** (`docker-bake.hcl`, one target).
   `docker buildx bake all` builds it from one `cargo build -p dub`. What makes a container a given
