@@ -37,16 +37,16 @@ pub(crate) use request::Dotns;
 pub use request::RegisterRequest;
 use request::{reserved_name, validate_register, ParsedRegister};
 
-/// `202` body: the reserved full username and its parts.
+/// `202` body: the reserved device name and its parts.
 #[derive(Serialize, ToSchema)]
 pub struct RegisterResponse {
-    /// Reserved base username.
+    /// Reserved device-name base.
     #[schema(example = "tallesx")]
     pub base_username: String,
     /// Selected two-digit discriminator.
     #[schema(example = "07")]
     pub digits: String,
-    /// Full `base.NN` username.
+    /// Full `base.NN` device name.
     #[schema(example = "tallesx.07")]
     pub username: String,
     /// Present only when the DeviceCheck free-slot gate ran and produced an
@@ -81,7 +81,7 @@ const DEVICE_TOKEN_HEADER: &str = "Device-Token-iOS";
 #[utoipa::path(
     post,
     path = "/api/v1/usernames",
-    tag = "Usernames",
+    tag = "Device names",
     security(("bearer_jwt" = [])),
     request_body = RegisterRequest,
     responses(
@@ -115,7 +115,7 @@ const DEVICE_TOKEN_HEADER: &str = "Device-Token-iOS";
          example = json!({ "registrationOutcome": "PAYMENT_REQUIRED" })),
         (status = 400, description = "Validation failed (with per-field `fields`; an unsupported \
             `payloadVersion`, or one the connected People runtime does not take — `1` once \
-            `PeopleLite.attest` dropped the username, `2` before — is reported on that field \
+            `PeopleLite.attest` dropped the device name, `2` before — is reported on that field \
             rather than as an invalid signature; `candidateSignature` and \
             `consumerRegistrationSignature` are both verified, the consumer one only once the \
             candidate one is good), malformed JSON, \
@@ -141,7 +141,7 @@ const DEVICE_TOKEN_HEADER: &str = "Device-Token-iOS";
             outcome.",
          body = serde_json::Value,
          example = json!({ "error": "DEVICE_EVIDENCE_INVALID", "message": "device evidence invalid" })),
-        (status = 409, description = "Preferred digits taken, no digits available, username taken, \
+        (status = 409, description = "Preferred digits taken, no digits available, device name taken, \
             too many pending claims for the authenticated account (it already holds \
             `USERNAME_MAX_OPEN_CLAIMS_PER_SUBJECT` claims, default 3, on any base, that have not \
             landed and still hold a discriminator: in flight, or failed within the last 30 minutes; \

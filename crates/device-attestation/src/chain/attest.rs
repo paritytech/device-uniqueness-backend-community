@@ -7,7 +7,7 @@
 //! `attest`'s last argument is an optional `LiteConsumerRegistrationParams`.
 //! In the older shape it carries the device name and an optional reserved
 //! personhood name, and the consumer signature covers both. Once the runtime
-//! drops usernames from People, the struct is
+//! drops device names from People, the struct is
 //! `{ signature, account, identifier_key }` and the signature covers
 //! `(account, verifier, identifier_key)`.
 //!
@@ -28,7 +28,7 @@ const PALLET: &str = "PeopleLite";
 /// The call whose shape this module reads.
 const CALL: &str = "attest";
 
-/// The consumer struct's fields before the username removal, in order.
+/// The consumer struct's fields before the device-name removal, in order.
 const WITH_USERNAME: &[&str] = &[
     "signature",
     "account",
@@ -37,7 +37,7 @@ const WITH_USERNAME: &[&str] = &[
     "reserved_username",
 ];
 
-/// The consumer struct's fields after the username removal, in order.
+/// The consumer struct's fields after the device-name removal, in order.
 const WITHOUT_USERNAME: &[&str] = &["signature", "account", "identifier_key"];
 
 /// The shape of `PeopleLite.attest`'s consumer registration argument.
@@ -45,7 +45,7 @@ const WITHOUT_USERNAME: &[&str] = &["signature", "account", "identifier_key"];
 pub enum AttestShape {
     /// The consumer registration carries `username` and `reserved_username`.
     WithUsername,
-    /// The consumer registration carries no username.
+    /// The consumer registration carries no device name.
     WithoutUsername,
 }
 

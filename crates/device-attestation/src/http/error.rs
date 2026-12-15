@@ -46,7 +46,7 @@ pub enum AppError {
     /// failure. Maps to `503` so the client retries with a fresh challenge.
     #[error("attestation CRL unavailable")]
     CrlUnavailable,
-    /// Request conflicts with existing state (e.g. username/digits already taken).
+    /// Request conflicts with existing state (e.g. device name/digits already taken).
     #[error("{0}")]
     Conflict(String),
     /// Unexpected internal failure; logged, surfaced opaquely.

@@ -259,7 +259,7 @@ impl AssetHub {
     }
 
     /// The device name `DotnsGateway::AccountNames` records for `account`, if
-    /// any: the lite label the gateway reserved for it.
+    /// any: the device name the gateway reserved for it.
     ///
     /// Intake reads it so a claim for an account that already has a device
     /// name on Asset Hub is answered with that name, not given a second one.
@@ -287,8 +287,8 @@ impl AssetHub {
             .transpose()
     }
 
-    /// The discriminators `00..=99` whose `base.NN` lite label is in
-    /// `DotnsGateway::LiteLabelOwner`, in one batched read. Every lite label
+    /// The discriminators `00..=99` whose `base.NN` device name is in
+    /// `DotnsGateway::LiteLabelOwner`, in one batched read. Every device name
     /// is there, since only the gateway issues them.
     pub async fn taken_discriminators(&self, base: &str) -> anyhow::Result<BTreeSet<u8>> {
         let at = self.client.at_current_block().await?;

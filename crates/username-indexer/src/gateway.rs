@@ -6,7 +6,7 @@
 //! Every device name is issued through the gateway, which records each
 //! account's labels in `AccountNames` (`account → {lite, full}`, each with the
 //! chat key the contracts hold) and announces every write with `NameReserved`
-//! or `NameRegistered`. Once the People runtime stops keeping usernames, this
+//! or `NameRegistered`. Once the People runtime stops keeping device names, this
 //! is the one place they live.
 //!
 //! No Asset Hub API is generated: these types decode dynamically against the
@@ -94,7 +94,7 @@ pub(crate) enum Unindexable {
 
 /// The projection row for `account`'s labels.
 ///
-/// The device-name label is the username, and the full label shadows it for display,
+/// The device-name label is the device name, and the full-name label shadows it for display,
 /// as on People. The chat key is the identifier key DUB registered with: the
 /// device-name label's, or the full label's when the device-name one was never recorded.
 pub(crate) fn assigned_username(

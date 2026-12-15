@@ -31,7 +31,7 @@ const MAX_USERNAMES: usize = 100;
 #[derive(Deserialize, ToSchema)]
 #[allow(dead_code)]
 pub struct AvailableRequest {
-    /// Candidate base usernames to validate and check (max 100).
+    /// Candidate device-name bases to validate and check (max 100).
     #[schema(example = json!(["tallesx", "abc"]))]
     usernames: Vec<String>,
 }
@@ -43,11 +43,11 @@ pub struct AvailableV1Response {
     #[serde(rename = "_tag")]
     #[schema(rename = "_tag", example = "v1")]
     tag: &'static str,
-    /// Per-base availability, keyed by the requested base username.
+    /// Per-base availability, keyed by the requested device-name base.
     value: BTreeMap<String, NameAvailability>,
 }
 
-/// Availability of a single base username.
+/// Availability of a single device-name base.
 #[derive(Serialize, ToSchema)]
 pub(crate) struct NameAvailability {
     /// `AVAILABLE`, `EXHAUSTED` (nothing claimable under this base), or `INVALID` (fails base rules).
@@ -63,18 +63,18 @@ pub(crate) struct NameAvailability {
 #[utoipa::path(
     post,
     path = "/api/v1/usernames/available",
-    tag = "Usernames",
+    tag = "Device names",
     security(("bearer_jwt" = [])),
     request_body = AvailableRequest,
     responses(
         (status = 200, description = "Per-base availability read from Asset Hub \
             `DotnsGateway::LiteLabelOwner`, People Chain `Resources::UsernameOwnerOf` while the \
-            People runtime still keeps usernames, and pending outbox reservations, tagged \
+            People runtime still keeps device names, and pending outbox reservations, tagged \
             `{_tag: \"v1\", value}` with availableDigits. `EXHAUSTED` means nothing claimable \
             under this base: no free discriminator, or the bare personhood name is registered on \
             `DotnsRegistrar`, holds a live grant on the dotNS name whitelist, or its \
             `DotnsPopController` reservation queue is full (on People too, while its runtime \
-            keeps usernames). Any of those would make a claim carrying \
+            keeps device names). Any of those would make a claim carrying \
             `dotns.reservedUsername` fail on chain and take the device name with it.",
          body = AvailableV1Response,
          example = json!({ "_tag": "v1", "value": {
@@ -247,7 +247,7 @@ mod tests {
         }
     }
 
-    /// The bare base as dotNS sees it, on a People runtime without usernames.
+    /// The bare base as dotNS sees it, on a People runtime without device names.
     fn on_dotns(queue_len: u32, unavailable: bool) -> Reservation {
         Reservation {
             people: None,

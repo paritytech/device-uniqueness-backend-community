@@ -29,10 +29,10 @@ fn notify_prefix() -> &'static str {
 }
 
 pub struct Surfaces {
-    /// Auth, attester, the usernames write surface, JWKS — and the global
+    /// Auth, attester, the device-name write routes, JWKS — and the global
     /// fallback owner: the edge's `handle { }` sends everything unclaimed here.
     pub attestation: Router,
-    /// Username reads (`/search`) and proof-of-compute issuance.
+    /// Device-name reads (`/search`) and proof-of-compute issuance.
     pub indexer: Router,
     /// `/api/v1/invitation-ticket/*`. `None` when the deployment does not run
     /// invite-tickets; the path then falls through to the catch-all JSON 404.

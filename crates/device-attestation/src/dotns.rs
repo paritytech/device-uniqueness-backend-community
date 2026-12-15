@@ -8,7 +8,7 @@ use crate::signature::{verify_account_signature, AccountSignatureForm};
 /// Message prefix, matching `RESERVE_MSG_PREFIX` in the gateway pallet.
 pub const RESERVE_MSG_PREFIX: &[u8] = b"pop:dotns-gateway:reserve";
 
-/// Returns the bytes of a lite label before the first `.`, or the whole label
+/// Returns the bytes of a device name before the first `.`, or the whole label
 /// when it has none.
 ///
 /// Mirrors `BaseLabel::lite_base()` in the gateway pallet. Callers building the
