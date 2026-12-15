@@ -7,6 +7,13 @@ name: Release
 # pointed at. The compose bundles are configuration presets, one per reference
 # deployment (endpoints, SS58 prefix, which services run), and pin the same
 # image.
+#
+# The release goes up as a pre-release, then polkadot-pop-e2e's Release Gate
+# forks previewnet and paseo-next-v2 at their live runtimes and runs the PoP
+# chain tests through this release's DUB. Only when it passes is the release
+# promoted to a full release and marked latest — what `@latest` resolves to,
+# for the gate and for anyone else. The gate fetches the binary from the
+# release's own assets, so it cannot run before the release exists.
 on:
   workflow_dispatch:
     inputs:
@@ -355,10 +362,8 @@ jobs:
           TAG: ${{ needs.version.outputs.tag }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
-          # A `-` in the tag (v0.3.0-rc1) marks a pre-release.
-          prerelease=''
-          case "$TAG" in *-*) prerelease='--prerelease' ;; esac
-
+          # Every release starts as a pre-release, so it is not `latest` while
+          # the gate tests it; `promote` lifts that once the gate passes.
           # Every asset in one directory, then one checksum file over all of
           # them — including the compose bundles, so `sha256sum -c` covers the
           # whole release rather than only the binaries.
@@ -378,11 +383,54 @@ jobs:
           gh release create "$TAG" \
             --title "$TAG" \
             --notes-file notes.md \
-            $prerelease \
+            --prerelease \
             binaries/*.tar.gz binaries/SHA256SUMS
 
           {
-            echo "## Released \`$TAG\`"
+            echo "## Released \`$TAG\` as a pre-release, pending the Release Gate"
             echo
             ls -1 binaries/
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # polkadot-pop-e2e's Release Gate, against this release's DUB. Each network
+  # gets its own fork of the live network at the runtimes it runs; the PoP
+  # chain tests then attest through this release's writer and indexer.
+  # polkadot-test is not a network the gate forks; the nightly chain-contract
+  # run is what covers it.
+  #
+  # Pinned to a commit, and gate_ref to the same one: `uses:` picks the
+  # workflow file but not the code it checks out, so both move together.
+  gate:
+    needs: [version, release]
+    permissions:
+      contents: read
+    uses: paritytech/polkadot-pop-e2e/.github/workflows/release-gate.yml@afa368221f7f1281b40e54c24e9d6cab51d5d479
+    with:
+      environment: previewnet,paseo-next-v2
+      service_device_uniqueness_backend: ${{ github.repository }}@${{ needs.version.outputs.tag }}
+      gate_ref: afa368221f7f1281b40e54c24e9d6cab51d5d479
+      # No `runs_on`: the forks run on the gate's default, Parity's
+      # self-hosted `parity-large`, which this repository can use.
+
+  promote:
+    needs: [version, gate]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Promote the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          # A `-` in the tag (v0.3.0-rc1) marks a release that stays a
+          # pre-release, gate or not.
+          case "$TAG" in
+            *-*)
+              echo "## \`$TAG\` passed the Release Gate and stays a pre-release" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+              ;;
+          esac
+          gh release edit "$TAG" --prerelease=false --latest
+          echo "## \`$TAG\` passed the Release Gate and is the latest release" >> "$GITHUB_STEP_SUMMARY"
