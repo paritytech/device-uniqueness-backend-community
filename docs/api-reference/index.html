@@ -1314,7 +1314,7 @@ credential key (no-op <code>202 {}</code> while <code>AUTH_ENABLED=false</code>)
               </thead>
               <tbody>
                 <tr><td class="name">Auth-ClientId</td><td class="type">string</td><td class="req yes">yes</td><td class="desc">Base64 of the 32-byte sr25519 public key.</td></tr>
-                <tr><td class="name">Auth-ClientProof</td><td class="type">string</td><td class="req yes">yes</td><td class="desc">Base64 of the 64-byte sr25519 signature over the raw body.</td></tr>
+                <tr><td class="name">Auth-ClientProof</td><td class="type">string</td><td class="req yes">yes</td><td class="desc">Base64 of the 64-byte sr25519 signature over sha256(challenge ‖ clientId ‖ sha256(body)), where challenge is the decoded Auth-Challenge bytes and clientId the 32-byte public key.</td></tr>
                 <tr><td class="name">Auth-Challenge</td><td class="type">string</td><td class="req yes">yes</td><td class="desc">Challenge previously minted via /auth/challenges.</td></tr>
                 <tr><td class="name">Auth-iOS-Package</td><td class="type">string</td><td class="req">no</td><td class="desc">iOS bundle id, e.g. io.pcf.polkadotapp. Selects the App Attest verification path.</td></tr>
                 <tr><td class="name">Auth-Payload</td><td class="type">string</td><td class="req">no</td><td class="desc">Base64 App Attest assertion (iOS) or the raw classic Play Integrity token (Android play-integrity), verified when attestation is enabled.</td></tr>

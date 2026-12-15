@@ -128,7 +128,7 @@ term has two names, use the first one.
 | **PoUD** | Proof of unique device: the per-device checks at claim time (Apple DeviceCheck on iOS, Widevine evidence on Android). |
 | **M0 mode** | `AUTH_ENABLED=false`. Platform attestation is skipped, but a JWT is still issued and the account proof is still checked. This is the default in `.env.example`. |
 | **DIM / invitation ticket** | A Proof-of-Ink invitation. `invite-tickets` hands out pre-registered ticket keypairs. `ProofOfInk` is the only DIM. |
-| **ring-VRF proof** | An anonymous membership proof. `turn-api` accepts one instead of a JWT on `/turn/issue-with-proof`. |
+| **ring-VRF proof** | An anonymous membership proof. `turn-api` accepts one instead of a JWT on `/api/v1/turn/issue-with-proof`. |
 | **PoC** (proof of compute) | An optional hashing puzzle that anonymous callers solve before they can search. |
 | **chain contract** | The list of pallets, calls, storage items and so on that a role relies on. The role checks it when it connects. |
 | **runtime shape** | Which variant of a runtime a chain runs (e.g. whether `attest` still takes the device name). The code detects it from metadata, never from a network name. |
@@ -195,7 +195,7 @@ defaults below are the ones in `.env.example`.
 | `DOTNS_SETTLE_ENABLED` | `false` | writer | Writer pays to settle pending dotNS claims (costs the signer funds). |
 | `SPECULATIVE_INDEXING_ENABLED` | `true` | username-indexer | Indexes unfinalized blocks so new names are searchable sooner. |
 | `POC_ENABLED` | `false` | username-indexer | Anonymous search needs a solved proof-of-compute puzzle. |
-| `TURN_PROOF_ENABLED` | `false` | turn-api | Mounts `/turn/issue-with-proof` (ring-VRF instead of JWT). |
+| `TURN_PROOF_ENABLED` | `false` | turn-api | Mounts `/api/v1/turn/issue-with-proof` (ring-VRF instead of JWT). |
 | `TURN_PROVIDER` | `cloudflare` in code, `coturn` in `.env.example` | turn-api | Which TURN backend mints credentials. |
 | `METRICS_ENABLED` | `true` | every role | The Prometheus exporter on `:9090`. |
 
@@ -209,7 +209,7 @@ back.
 
 ![How a change gets in: regenerate the API reference and route table when they change, update the docs, run just check and just test-live-db, then open a pull request](diagrams/change-workflow.svg)
 
-On every push and pull request, CI (`.github/workflows/check.yml`) runs the
+On every pull request and every push to `main`, CI (`.github/workflows/check.yml`) runs the
 offline gate, the Helm render checks, the Postgres suites and the dependency
 audit. The API reference and the edge route table are both generated, and each
 has a test that fails when it's stale, so CI will catch you if you forget to
@@ -268,7 +268,9 @@ one you'll usually find out quickly.
 
 ### Add a role
 
-1. Add the role module to `crates/dub` and its name to `ROLES`.
+1. Add the role module to `crates/dub`, its name to `ROLES`, and a match arm
+   for it in `roles::run()`. A name in `ROLES` without an arm builds fine and
+   only fails when the role is started.
 2. Add it to `dub::chain_contracts::every_role()`, or to `CHAIN_FREE_ROLES` if
    it doesn't touch a chain. A test fails until you do.
 3. Add a compose service with the same name as the role.
@@ -281,8 +283,10 @@ one you'll usually find out quickly.
 
 ### Add a database migration
 
-Add `crates/<service>/migrations/NNNN_description.sql`. It runs on the next
-boot, under an advisory lock, and you should never run migrations by hand.
+Add a new file to `crates/<service>/migrations/`, named the way that crate's
+existing ones are: `NNNN_description.sql` in `device-attestation` and
+`invite-tickets`, `YYYYMMDDHHMMSS_description.sql` in `username-indexer`. It
+runs on the next boot, under an advisory lock, and you should never run migrations by hand.
 
 There's no rolling back by deploying an older image: sqlx refuses to start
 against a schema newer than it knows. So take a backup before releasing a
@@ -292,8 +296,9 @@ migration that drops anything.
 
 Each diagram is `docs/diagrams/<name>.svg`, exported from
 `docs/diagrams/<name>.html`. Edit the HTML. It's plain inline SVG, so any
-editor works and a browser shows you the result. Then regenerate the SVG with
-the diagram-design skill's `export_svg.py <name>.html <name>.svg --system-fonts`.
+editor works and a browser shows you the result. Then regenerate the SVGs with
+`just diagrams`, which runs `scripts/export_svg.py` (plain Python, no
+dependencies) over every diagram.
 
 Don't edit the `.svg` by hand, because the next export overwrites it. And keep
 identifiers in the diagram (status values, role names, routes) spelled exactly

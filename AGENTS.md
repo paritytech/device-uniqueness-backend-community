@@ -29,8 +29,9 @@ The **code is the source of truth**; the docs must be kept in sync with it. When
 - The docs' diagrams (state machines, sequences, the topology) are SVGs in `docs/diagrams/`, each
   exported from the `.html` beside it. A change to a state, transition, route or service updates the
   diagram that draws it, not just the prose around it: edit the `.html`, then re-export the `.svg`
-  (`export_svg.py <file>.html <file>.svg --system-fonts` from the diagram-design skill; system fonts
-  because GitHub renders the SVG through `<img>`, which loads no web fonts). Never hand-edit the `.svg`.
+  with `just diagrams` (`scripts/export_svg.py`, vendored from the diagram-design skill; it exports
+  with system fonts because GitHub renders the SVG through `<img>`, which loads no web fonts).
+  Never hand-edit the `.svg`.
 - Commands, conventions, config, workspace layout, or gotchas → this file.
 - **Public HTTP surface** (routes, request/response fields, status codes, examples) → the API reference is **generated from the code**, not hand-written. Annotate the handler with `#[utoipa::path(...)]` and its bodies with `#[derive(ToSchema)]`; register new handlers in the `paths(...)` list and new types in `components(schemas(...))` in `crates/<service>/src/openapi.rs`; then run `just openapi` and commit the regenerated `docs/api-reference/{openapi.json,index.html}` in the same change. Never hand-edit those two files (a test enforces this — see Gotchas). Edit the page **design** in `docs/api-reference/template.html` (the `<!--@NAV-->` / `<!--@ENDPOINTS-->` placeholders are filled by the generator).
 
@@ -102,6 +103,7 @@ Each service's boundary, persistence, endpoints, and data-flow invariants are in
 - Single test: `cargo test -p device-attestation <name>` (or `-p chain-types`, `-p username-indexer`).
 - `just deny` — `cargo-deny` audit; **not** in `just check`, needs `cargo install cargo-deny`.
 - `just routes` — regenerate the committed edge config (the `(routes)` snippet in `gateway/Caddyfile`) from `crates/dub/src/routes/table.rs`. The same table also emits Traefik rules via `table::chart_routes()` for anyone fronting the services with Traefik; that one is not a committed artifact.
+- `just diagrams` — re-export every `docs/diagrams/*.svg` from the `.html` beside it (`scripts/export_svg.py`, stdlib Python only).
 - `just openapi` — regenerate the committed API reference (`docs/api-reference/openapi.json` + `index.html`) from the `#[utoipa::path]` annotations. Run after any change to a route, request/response type, status code, or example.
 - Images: **ONE image, `$IMAGE_REPO:$IMAGE_TAG`** (`docker-bake.hcl`, one target).
   `docker buildx bake all` builds it from one `cargo build -p dub`. What makes a container a given

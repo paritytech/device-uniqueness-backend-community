@@ -44,7 +44,7 @@ impl TokenResponse {
     tag = "Authentication",
     params(
         ("Auth-ClientId" = String, Header, description = "Base64 of the 32-byte sr25519 public key."),
-        ("Auth-ClientProof" = String, Header, description = "Base64 of the 64-byte sr25519 signature over the raw body."),
+        ("Auth-ClientProof" = String, Header, description = "Base64 of the 64-byte sr25519 signature over sha256(challenge ‖ clientId ‖ sha256(body)), where challenge is the decoded Auth-Challenge bytes and clientId the 32-byte public key."),
         ("Auth-Challenge" = String, Header, description = "Challenge previously minted via /auth/challenges."),
         ("Auth-iOS-Package" = Option<String>, Header, description = "iOS bundle id, e.g. io.pcf.polkadotapp. Selects the App Attest verification path."),
         ("Auth-Payload" = Option<String>, Header, description = "Base64 App Attest assertion (iOS) or the raw classic Play Integrity token (Android play-integrity), verified when attestation is enabled."),

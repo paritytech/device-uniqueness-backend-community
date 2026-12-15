@@ -90,6 +90,11 @@ routes:
 openapi:
     cargo run -p apidoc-gen
 
+# Re-export every docs/diagrams/<name>.svg from the <name>.html beside it. System
+# fonts, because GitHub renders the SVG through <img>, which loads no web fonts.
+diagrams:
+    for html in docs/diagrams/*.html; do python3 scripts/export_svg.py "$html" "${html%.html}.svg" --system-fonts; done
+
 # Run the device-attestation-api service natively (needs Postgres reachable on localhost:
 # `docker compose -f docker-compose.yml -f docker-compose.debug.yml up -d postgres`).
 run:

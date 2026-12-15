@@ -157,7 +157,7 @@
           {
             "name": "Auth-ClientProof",
             "in": "header",
-            "description": "Base64 of the 64-byte sr25519 signature over the raw body.",
+            "description": "Base64 of the 64-byte sr25519 signature over sha256(challenge ‖ clientId ‖ sha256(body)), where challenge is the decoded Auth-Challenge bytes and clientId the 32-byte public key.",
             "required": true,
             "schema": {
               "type": "string"
@@ -1601,7 +1601,7 @@
             "items": {
               "$ref": "#/components/schemas/SearchUsername"
             },
-            "description": "Assigned device names in deterministic continuation order."
+            "description": "Assigned names (device names, or full personhood names where an account\nhas one) in deterministic continuation order."
           },
           "nextCursor": {
             "type": [
@@ -1614,7 +1614,7 @@
       },
       "SearchUsername": {
         "type": "object",
-        "description": "One assigned device name in the shipping mobile response shape.",
+        "description": "One assigned name in the shipping mobile response shape.",
         "required": [
           "accountId",
           "username",

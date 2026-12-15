@@ -51,7 +51,7 @@ pub struct SearchQuery {
     pub cursor: Option<String>,
 }
 
-/// One assigned device name in the shipping mobile response shape.
+/// One assigned name in the shipping mobile response shape.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchUsername {
@@ -81,7 +81,8 @@ pub struct SearchUsername {
 #[derive(Debug, Clone, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResponse {
-    /// Assigned device names in deterministic continuation order.
+    /// Assigned names (device names, or full personhood names where an account
+    /// has one) in deterministic continuation order.
     pub usernames: Vec<SearchUsername>,
     /// Opaque cursor for the next page, or null when exhausted.
     pub next_cursor: Option<String>,
@@ -112,7 +113,7 @@ struct SearchRow {
     cursor: Cursor,
 }
 
-/// Search assigned device names using a stable, deterministic continuation tuple.
+/// Search assigned names using a stable, deterministic continuation tuple.
 ///
 /// Takes the raw query-parameter map so a validation failure can report every
 /// failing rule, not just the first. Rows whose `identifier_key` predates

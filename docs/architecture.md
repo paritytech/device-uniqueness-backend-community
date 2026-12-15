@@ -246,19 +246,19 @@ registration and `dotns_status` for the label on Asset Hub.
 
 **People half (`status`):**
 
-![People status state machine: QUEUED or RESERVED, through SUBMITTING with RETRY_AFTER backoff, ending ASSIGNED or FAILED_TERMINAL](diagrams/outbox-people-states.svg)
+![People status state machine: QUEUED or RESERVED; while open (RESERVED or RETRY_AFTER) a pre-submit check can assign it, fail it or defer it; otherwise through SUBMITTING with RETRY_AFTER backoff, ending ASSIGNED or FAILED_TERMINAL](diagrams/outbox-people-states.svg)
 
 **dotNS half (`dotns_status`)** — `NULL` when the claim carried no `dotns`
 block or the row predates the lane; such rows are never submitted, and there is
 no backfill:
 
-![dotNS status state machine: PENDING until the People half is ASSIGNED, SUBMITTING with RETRY_AFTER backoff, ending RESERVED, or resting in ABANDONED, EXPIRED or FAILED_TERMINAL until a fresh signature re-arms it](diagrams/outbox-dotns-states.svg)
+![dotNS status state machine: PENDING until the People half is ASSIGNED; while open (PENDING or RETRY_AFTER) a pre-submit check can reserve, fail, expire, abandon or defer it; otherwise SUBMITTING with RETRY_AFTER backoff, ending RESERVED, or resting in ABANDONED, EXPIRED or FAILED_TERMINAL until a fresh signature re-arms it](diagrams/outbox-dotns-states.svg)
 
 The rules connecting them:
 
 - **A dotNS failure never changes `status`.** `ASSIGNED` + dotNS
-  `FAILED_TERMINAL` is a legitimate resting state: the device name works, the dotNS
-  name does not.
+  `FAILED_TERMINAL` is a legitimate resting state: the People username works,
+  the dotNS name does not.
 - **The dependency runs one way.** A People `FAILED_TERMINAL` closes an open
   dotNS half as `ABANDONED`, since a name with no registration behind it can
   never be submitted.
@@ -271,7 +271,7 @@ The rules connecting them:
 
 ### Intake: what `POST /api/v1/usernames` checks
 
-![POST /api/v1/usernames checks in order and their outcomes: 503 INTAKE_PAUSED, 202 existing name, 202 INSTANT, 400 bad voucher, 200 PAYMENT_REQUIRED, or insert and 202](diagrams/intake-checks.svg)
+![POST /api/v1/usernames checks in order and their outcomes: 503 INTAKE_PAUSED, 429 or 400 on the request checks, 202 existing name, 409 unclaimable base, 202 INSTANT, 400 bad voucher, 200 PAYMENT_REQUIRED, or insert and 202](diagrams/intake-checks.svg)
 
 Any refusal after the "already holds a name" check is re-checked: if the
 candidate holds a claim by then (a re-sent request racing its first copy), the
@@ -370,10 +370,10 @@ the same `candidateAccountId` could only fail on chain.
   the chain shows the row's own name owned by the candidate, fails it
   otherwise, and re-queues it without spending an attempt when the owner read
   fails: a row that did land, failed, would leave its candidate registered with
-  no device name for good. On a runtime that keeps device names every "already
+  no device name for good. On a runtime that keeps usernames every "already
   landed" read is keyed by the row's own name, so a row it shows as landed is
   the account's registration and is assigned even if an older writer left
-  another row for the candidate `ASSIGNED`. On a runtime without device names the
+  another row for the candidate `ASSIGNED`. On a runtime without usernames the
   read can only see that the candidate is registered, so there the writer never
   assigns a People row while another row for the same candidate is `ASSIGNED`.
 - **On Asset Hub.** A failed duplicate's dotNS half is `ABANDONED`, so its
@@ -417,7 +417,7 @@ because it cannot be dropped afterwards.**
   entries. Intake and availability make those reads first, as `ReviveApi_call`
   dry runs, and treat any of them like People's own reservation check: a `409`
   on the reserved name, `EXHAUSTED` on the base. This is the only reservation
-  check left once the People runtime keeps no device names.
+  check left once the People runtime keeps no usernames.
 - **Contract addresses are discovered, not configured.** They are resolved once
   per process from `DotnsGateway::DispatcherAddress` (through `TARGET()` where
   that is a `RootGatewayDispatcher`), then the controller's
@@ -446,8 +446,8 @@ because it cannot be dropped afterwards.**
   their block. The dotNS reads are separate dry runs on Asset Hub, so they can
   answer at a different block than the People reads; a name that changes
   between the two is caught on chain, as any race with the check is.
-- **Asset Hub holds every device name; People holds them only until its
-  runtime stops keeping them.** Taken discriminators are the union of Asset Hub's
+- **Asset Hub holds every device name issued since the dotNS lane; People
+  holds them only until its runtime stops keeping usernames.** Taken discriminators are the union of Asset Hub's
   `DotnsGateway::LiteLabelOwner` (only the gateway issues device-name labels, so it has
   all of them), the outbox, and, while the People runtime's `attest` still takes
   a device name, `Resources::UsernameOwnerOf`, which also holds names registered
@@ -659,8 +659,11 @@ Preferred sequence when retiring the queue: flag off everywhere, writer last
   `LitePeopleCollectionNotCreated` — errors about the attester or the network
   that every row would get. Those *park*, like an unfunded signer (below):
   spending attempts on them would fail the whole outbox within minutes.
-  Dispatch errors from any other pallet (`Proxy::*`, `BadOrigin`) and transport
-  or pool errors keep the retry budget.
+  Dispatch errors from any other pallet (`Proxy::*`, `BadOrigin`) and pool
+  refusals the writer does not recognise as the signer's spend an attempt each,
+  against `CHAIN_WRITER_MAX_ATTEMPTS`. Transport loss, a finalization timeout
+  and the signer's nonce conditions spend nothing: they are deferred (table
+  below).
 - **A signer that cannot pay parks, it does not fail.**
   `InvalidTransaction::Payment` is rejected at validation, so it enters no
   block, spends no fee and says nothing about the row. The row is re-queued at
@@ -671,9 +674,10 @@ Preferred sequence when retiring the queue: flag off everywhere, writer last
 | Outcome | Spends an attempt? | Examples |
 |---|---|---|
 | **Terminal now** | — | Any `PeopleLite::*` / `Resources::*` dispatch error not listed below; pre-submit gate failure; dotNS signature aged out (`EXPIRED`) |
-| **Park** (wait, no attempt) | no | Signer cannot pay; `NOT_THE_ROWS_FAULT` errors; future-dated dotNS signature; a format the runtime does not take yet |
-| **Defer** (whole batch) | no | Nonce held or spent, transport loss, finalization timeout, batch too big |
-| **Retry** | yes | An item's dispatch error from another pallet (`Proxy::*`, `BadOrigin`) |
+| **Park** (wait, no attempt) | no | Signer cannot pay (a lone submission); `NOT_THE_ROWS_FAULT` errors |
+| **Defer, whole batch** | no | Any failed batch submission (nonce fetch, transport loss, finalization timeout, batch too big, an unfunded signer); a failed lane-context or owner read before submitting |
+| **Defer, per row** | no | A lone submission's nonce held or spent, transport loss or finalization timeout; `AlreadyRegistered` with a failed owner read; a future-dated dotNS signature; a payload format the runtime does not take yet |
+| **Retry** | yes | An item's dispatch error from another pallet (`Proxy::*`, `BadOrigin`); a lone submission refused as too big (`ExhaustsResources`) or by any other refusal not listed above; a lone submission's nonce fetch failing |
 
 ### Adaptive batch size
 
@@ -865,10 +869,10 @@ the list endpoint are retired in favour of `search` and serve the JSON 404.
   gateway issues every device name and records each account's labels there
   (`{lite, full}`, each with the chat key the contracts hold), and announces
   every write with `NameReserved` or `NameRegistered`. Once People's
-  `Resources` stops keeping device names, this is the only source left. Bootstrap
+  `Resources` stops keeping usernames, this is the only source left. Bootstrap
   scans the map; each finalized block's gateway events name the accounts to
-  re-read. The device-name label is the device name, the full-name label shadows it for
-  display, and the chat key is the identifier key. The record and the two
+  re-read. The `lite` label holds the device name, the `full` label (a
+  personhood name) shadows it for display, and the chat key is the identifier key. The record and the two
   events decode dynamically, naming only the fields read. An account with no
   device-name label, or no chat key on either label, cannot fill a row and is
   skipped.
@@ -974,7 +978,9 @@ keypair pool in its own Postgres.
 
 A stateless TURN credential issuer. No database; N replicas need no
 coordination for credentials (rate limits, credential caches and ring-root
-caches stay per replica). Each environment runs its own process, because one
+caches stay per replica). On `cloudflare` each replica fetches its own
+credentials and rides out an outage on its own cache; on `coturn` each
+computes from the same shared secret. Each environment runs its own process, because one
 process pins exactly one People Chain RPC and genesis for its root cache.
 
 ![turn-api: a JWT route and a ring-VRF proof route; TURN_PROVIDER picks Cloudflare or a local coturn HMAC; proofs verify against a ring-root cache refreshed from People](diagrams/turn.svg)
@@ -997,7 +1003,8 @@ relay deployment cannot silently land on the wrong provider.
   - **The cache covers transient failure only.** A 4xx that is not 408 or 429 is
     Cloudflare saying this request will never succeed as configured (a revoked,
     wrong or mis-scoped token), so it is a `503` on the first request, rather
-    than a stale credential served to everyone until the cache runs out.
+    than a stale credential served to everyone at `warn` until the cache runs
+    out and the breaker stops making the calls that would surface the error.
   - A cached credential is served only while a floor of its life remains,
     derived from `TURN_TTL_SECS` (a minute, but never more than a quarter of the
     TTL), so a short TTL narrows the window rather than emptying the cache.
@@ -1007,7 +1014,8 @@ relay deployment cannot silently land on the wrong provider.
   service computes the credential itself (username = `expiry:id`, password =
   HMAC over the username under the relay-shared secret) and echoes the
   configured `ICE_SERVERS`, which is required on this provider and must name at
-  least one relay (nothing upstream supplies it here). It reaches no network, so
+  least one relay: nothing upstream supplies it here, so an empty list would
+  mint credentials with nothing to use them against. It reaches no network, so
   it cannot be unavailable and never returns that `503`.
 
 The response reports the life remaining on the credential: the configured
@@ -1174,7 +1182,7 @@ Public-URL routing via **Caddy**, one site block per environment.
 - **attestation** → inside `device-attestation` (not a service, not a shared
   lib).
 - **availability** → `device-attestation` (Asset Hub `LiteLabelOwner`, People
-  Chain while its runtime keeps device names, plus the outbox).
+  Chain while its runtime keeps usernames, plus the outbox).
 - **device-name write** → `device-attestation`.
 - **device-name read/search** → `username-indexer`, a true carve-out.
 - **proof of compute** → `username-indexer` (the gate protects its public read;
