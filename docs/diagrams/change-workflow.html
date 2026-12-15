@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>How a change gets in</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+    .frame { max-width: 1200px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+    svg { width: 100%; min-width: 960px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Flowchart · contributing</p>
+    <h1>How a change gets in</h1>
+    <div class="diagram-container">
+<svg viewBox="0 0 960 704" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="change-workflow-title change-workflow-desc">
+<title id="change-workflow-title">How a change gets in</title>
+<desc id="change-workflow-desc">Flowchart for a code change: regenerate the API reference if HTTP routes, bodies or status codes change, regenerate the Caddyfile if the route table changes, update the docs if design, behaviour or operations change, then run just check and just test-live-db before CI runs both on the pull request.</desc>
+<defs>
+<marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+<marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+<marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+<marker id="arrow-ink" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2d3142"/></marker>
+<marker id="arrow-open" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polyline points="0 0, 8 3, 0 6" fill="none" stroke="#4f5d75" stroke-width="1.2"/></marker>
+</defs>
+<rect width="100%" height="100%" fill="#f5f5f5"/>
+<path d="M240,80 V112" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M240,192 V224" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M240,232 V256" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M240,336 V368" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M240,376 V400" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M240,480 V512" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M240,520 V544" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M380,152 H440" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M380,296 H440" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M380,440 H440" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<path d="M560,176 V220 Q560,228 552,228 H244" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M560,320 V364 Q560,372 552,372 H244" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M560,476 V508 Q560,516 552,516 H244" fill="none" stroke="#4f5d75" stroke-width="1.2"/>
+<path d="M340,568 H440" fill="none" stroke="#bf4520" stroke-width="1.2" marker-end="url(#arrow-accent)"/>
+<path d="M680,568 H744" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+<rect x="396" y="132" width="28" height="12" rx="2" fill="#f5f5f5"/>
+<text x="410" y="141" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YES</text>
+<rect x="396" y="276" width="28" height="12" rx="2" fill="#f5f5f5"/>
+<text x="410" y="285" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YES</text>
+<rect x="396" y="420" width="28" height="12" rx="2" fill="#f5f5f5"/>
+<text x="410" y="429" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YES</text>
+<rect x="248" y="204" width="24" height="12" rx="2" fill="#f5f5f5"/>
+<text x="260" y="213" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO</text>
+<rect x="248" y="348" width="24" height="12" rx="2" fill="#f5f5f5"/>
+<text x="260" y="357" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO</text>
+<rect x="248" y="492" width="24" height="12" rx="2" fill="#f5f5f5"/>
+<text x="260" y="501" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO</text>
+<rect x="160" y="40" width="160" height="40" rx="20" fill="#f5f5f5"/>
+<rect x="160" y="40" width="160" height="40" rx="20" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+<text x="240" y="63" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Change code</text>
+<polygon points="240,112 380,152 240,192 100,152" fill="#f5f5f5"/>
+<polygon points="240,112 380,152 240,192 100,152" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="240" y="147.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Touches HTTP routes,</text>
+<text x="240" y="162.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">bodies or status codes?</text>
+<rect x="440" y="128" width="240" height="48" rx="6" fill="#f5f5f5"/>
+<rect x="440" y="128" width="240" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="560" y="148.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">just openapi</text>
+<text x="560" y="161.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">commit docs/api-reference</text>
+<circle cx="240" cy="228" r="4" fill="#2d3142"/>
+<polygon points="240,256 380,296 240,336 100,296" fill="#f5f5f5"/>
+<polygon points="240,256 380,296 240,336 100,296" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="240" y="299" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Touches the route table?</text>
+<rect x="440" y="272" width="240" height="48" rx="6" fill="#f5f5f5"/>
+<rect x="440" y="272" width="240" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="560" y="292.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">just routes</text>
+<text x="560" y="305.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">commit gateway/Caddyfile</text>
+<circle cx="240" cy="372" r="4" fill="#2d3142"/>
+<polygon points="240,400 380,440 240,480 100,440" fill="#f5f5f5"/>
+<polygon points="240,400 380,440 240,480 100,440" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="240" y="435.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Changes design, behaviour</text>
+<text x="240" y="450.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">or operations?</text>
+<rect x="440" y="404" width="240" height="72" rx="6" fill="#f5f5f5"/>
+<rect x="440" y="404" width="240" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="560" y="429" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Update architecture.md /</text>
+<text x="560" y="444" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">operations.md / AGENTS.md</text>
+<text x="560" y="457" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">in the same change</text>
+<circle cx="240" cy="516" r="4" fill="#2d3142"/>
+<rect x="140" y="544" width="200" height="48" rx="6" fill="#f5f5f5"/>
+<rect x="140" y="544" width="200" height="48" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+<text x="240" y="564.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">just check</text>
+<text x="240" y="577.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">fmt, clippy, tests, config gates</text>
+<rect x="440" y="544" width="240" height="48" rx="6" fill="#f5f5f5"/>
+<rect x="440" y="544" width="240" height="48" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="560" y="564.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">just test-live-db</text>
+<text x="560" y="577.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">if it touches a DB path</text>
+<rect x="744" y="544" width="176" height="48" rx="20" fill="#f5f5f5"/>
+<rect x="744" y="544" width="176" height="48" rx="20" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+<text x="832" y="564.5" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Pull request</text>
+<text x="832" y="577.5" fill="#4f5d75" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">→ CI runs both</text>
+<line x1="40" y1="632" x2="920" y2="632" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
+<text x="40" y="648" fill="#4f5d75" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+<rect x="40" y="658" width="24" height="12" rx="6" fill="rgba(45,49,66,0.03)" stroke="rgba(45,49,66,0.30)" stroke-width="1"/>
+<text x="72" y="667" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Start / end</text>
+<rect x="160" y="658" width="24" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="192" y="667" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Step</text>
+<polygon points="244,664 256,657 268,664 256,671" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="276" y="667" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Decision</text>
+<circle cx="360" cy="664" r="4" fill="#2d3142"/>
+<text x="380" y="667" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">Branches rejoin</text>
+<rect x="488" y="658" width="24" height="12" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+<text x="520" y="667" fill="#4f5d75" font-size="8.5" font-family="'Geist', system-ui, sans-serif">The offline gate</text>
+</svg>
+    </div>
+  </div>
+</body>
+</html>

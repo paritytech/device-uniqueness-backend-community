@@ -2,7 +2,44 @@
 
 Standing this backend up on a server, and running it once it is up. For what the
 system *is* and why it is shaped this way, read
-[architecture.md](architecture.md) first.
+[architecture.md](architecture.md) first; for the vocabulary, the
+[maintainer handbook](maintainers.md#glossary).
+
+## Contents
+
+**Setting up**
+
+- [Before you start](#before-you-start) — prerequisites, secret boundaries, nonce lanes
+- [1. Install Docker and create the shared networks](#1-install-docker-and-create-the-shared-networks)
+- [2. Code and config](#2-code-and-config) — including [choosing a network](#choosing-a-network)
+- [3. Run](#3-run)
+- [Running the released binaries, without Docker](#running-the-released-binaries-without-docker)
+- [4. Verify](#4-verify)
+- [Chain prerequisites](#chain-prerequisites)
+- [Choosing a topology](#choosing-a-topology)
+- [Kubernetes (Helm)](#kubernetes-helm)
+
+**Running it**
+
+- [Observability](#observability) — including [key signals](#key-signals)
+- [Registration outbox](#registration-outbox) — where a claim is, and why
+- [dotNS gateway lane (Asset Hub)](#dotns-gateway-lane-asset-hub)
+- [Writer rules](#writer-rules)
+- [Config and secret rotation](#config-and-secret-rotation)
+- [Draining the outbox for a People runtime upgrade](#draining-the-outbox-for-a-people-runtime-upgrade)
+- [After a chain wipe](#after-a-chain-wipe)
+- [Backups](#backups)
+- [The edge: routes, TLS, docs](#the-edge-routes-tls-docs)
+- [TURN proof issuance capacity](#turn-proof-issuance-capacity)
+- [Proof-of-compute gate on public search](#proof-of-compute-gate-on-public-search)
+
+**When something is wrong**
+
+- [Failure modes](#failure-modes) — start with the triage chart, then the table for the component
+
+---
+
+## How a host is laid out
 
 Everything here is Docker Compose. If you deploy to anything else, the compose
 file is the configuration contract to port: the same image, the same `--role`
@@ -10,16 +47,24 @@ arguments (`dub --list-roles` prints them), the same environment allowlists. For
 Kubernetes there is a reference Helm chart — see
 [Kubernetes (Helm)](#kubernetes-helm).
 
-**Two compose projects share a host.** The services live in an *environment*
-project started from [`docker-compose.yml`](../docker-compose.yml); the public
-edge is a separate project started from
-[`gateway/docker-compose.yml`](../gateway/docker-compose.yml). They meet on a
+**Separate compose projects share a host.** The services live in an
+*environment* project started from [`docker-compose.yml`](../docker-compose.yml);
+the public edge is a separate project started from
+[`gateway/docker-compose.yml`](../gateway/docker-compose.yml), and monitoring a
+third, started from
+[`observability/docker-compose.yml`](../observability/docker-compose.yml). They meet on a
 shared external Docker network, `dub-edge`, that neither owns, where each
 environment registers its services under `ENV_ID`-suffixed aliases
 (`device-attestation-api-paseo-next-v2`, …). The edge resolves those aliases by
 Docker DNS and is **the only container that publishes a host port** (80/443).
 Nothing else is reachable from outside the machine, and a second environment on
-the same host collides with nothing.
+the same host collides with nothing. Monitoring meets the environments the
+same way, on its own network, `dub-metrics`.
+
+![Three compose projects on one host: the edge (the only published ports) reaches services over dub-edge; observability scrapes over dub-metrics and reads the Docker socket; the environment calls the chains over RPC](diagrams/host-layout.svg)
+
+Grafana and Prometheus listen on `127.0.0.1` only; reach them over an SSH
+tunnel.
 
 **Every command below needs its project**, or it acts on the wrong stack — or on
 none.
@@ -47,17 +92,17 @@ it and a "simplification" here is a real downgrade:
   `invite-tickets-api` where it runs get the **public** key (or JWKS) only.
 - Each chain-submitting worker holds only its own signing secret: the invite
   inviter SURI lives only in `invite-tickets-pool`.
-
-> The `invite-tickets` services run only where the People runtime has
-> `ProofOfInk` — see [Choosing a network](#choosing-a-network). On
-> polkadot-test, ignore every mention of them here; `all-in-one` serves no
-> claims unless `INVITE_TICKETS_DATABASE_URL` is set.
 - `turn-api` additionally holds whichever credential secret its `TURN_PROVIDER`
   selects — `TURN_API_TOKEN` (Cloudflare) or `TURN_SECRET` (a coturn relay) —
   and never both. No other service sees either. `TURN_KEY_ID` and the other
   selectors are not secrets but are still service-scoped: a copy elsewhere means
   another service was meant to mint credentials.
 - Push credentials (`APNS_*` / `FCM_*`) live only in `notify-relay`.
+
+> The `invite-tickets` services run only where the People runtime has
+> `ProofOfInk` — see [Choosing a network](#choosing-a-network). On
+> polkadot-test, ignore every mention of them here; `all-in-one` serves no
+> claims unless `INVITE_TICKETS_DATABASE_URL` is set.
 
 Compose uses the root `.env` for interpolation only, and gives every application
 container an explicit environment allowlist, so no service can read another's
@@ -387,7 +432,7 @@ registration and search stay healthy, then bring it back.
 
 ## Chain prerequisites
 
-The backend registers usernames on someone else's chain, so several things must
+The backend registers device names on someone else's chain, so several things must
 be true on-chain before it can do anything. After a chain wipe or a fresh
 network, re-check all of them:
 
@@ -517,7 +562,10 @@ Migrations run on boot as everywhere else.
 
 ---
 
-# Day-2 operations
+# Running it
+
+Everything from here on is day-2 work: watching, repairing and changing a
+deployment that is already up.
 
 ## Observability
 
@@ -562,11 +610,40 @@ Ad-hoc questions go to Explore:
 {service="device-attestation-chain-writer"}         # one service, every environment
 ```
 
+### Key signals
+
+The repository ships no alert rules. These are the signals worth wiring into
+yours, roughly in order of how much they matter. Each links to the section
+that explains it.
+
+| Signal | Healthy | Worry when | See |
+| --- | --- | --- | --- |
+| `dub_readyz_ok`, `dub_dependency_up{component}` | `1` | `0` for more than a few minutes | [Failure modes](#failure-modes) |
+| `dub_outbox_depth{status}`, `dub_outbox_oldest_age_seconds{status}` | `RESERVED` / `RETRY_AFTER` near zero and young | Ages climbing: the writer is not draining | [Registration outbox](#registration-outbox) |
+| `dub_chain_submit_total{outcome}` | `ok` rising with traffic | `deferred` sustained while `ok` is flat | [Registration outbox](#registration-outbox) |
+| `dub_attester_allowance`, `dub_dotns_attester_allowance` | well above daily volume | approaching zero — registration stops in that half | [Chain prerequisites](#chain-prerequisites) |
+| `dub_account_free_balance_planck{role="signer",chain=…}` | above `ATTESTER_SIGNER_BALANCE_FLOOR_PLANCK` | near the floor (always pin `chain`) | [dotNS gateway lane](#dotns-gateway-lane-asset-hub) |
+| `dub_dotns_lane_connected` | `1` | `0` with `PENDING` depth rising | [dotNS gateway lane](#dotns-gateway-lane-asset-hub) |
+| `dub_dotns_breaker_open` | `0` | `1` — **alert** | [The pipelined dotNS lane](#the-pipelined-dotns-lane) |
+| `dub_dotns_sweep_unreadable_total` | flat | rising — **alert** | [The pipelined dotNS lane](#the-pipelined-dotns-lane) |
+| `dub_dotns_outbox_oldest_signature_age_seconds` | well under the validity window | over half of it — rows are about to expire | [dotNS gateway lane](#dotns-gateway-lane-asset-hub) |
+| `dub_outbox_undrained` | — | only matters during a drain | [Draining the outbox](#draining-the-outbox-for-a-people-runtime-upgrade) |
+| `dub_indexer_checkpoint_lag_blocks`, `dub_indexer_subscribed` | lag near zero, `1` | lag climbing, or subscription flapping | [Failure modes: search](#search-and-the-indexer) |
+| `dub_invite_pool_depth`, `dub_inviter_available_invites` | pool near `POOL_TARGET_SIZE` | pool under ~10% of target, or quota near zero | [Failure modes: invite tickets](#invite-tickets) |
+| `dub_turn_proof_busy_total{reason}` | flat | rising during game bursts | [TURN proof issuance capacity](#turn-proof-issuance-capacity) |
+| Writer log `queue advancer is down with claims queued` | absent | present — **page** | [Failure modes: registration](#registration-intake-and-the-queue) |
+
 ## Registration outbox
 
 `username_reservations` is the source of truth
-(`RESERVED → SUBMITTING → ASSIGNED | RETRY_AFTER | FAILED_TERMINAL`); the chain
-is reconciled to it.
+(`RESERVED → SUBMITTING → ASSIGNED | RETRY_AFTER | FAILED_TERMINAL`, with
+`QUEUED` before `RESERVED` when the queue is on); the chain is reconciled to
+it. The full state machines, with every transition, are drawn in
+[architecture.md](architecture.md#registration-is-an-outbox).
+
+**"Where is my registration?"** Find the row, then read its two statuses:
+
+![Where is my registration: read the row's status, and for ASSIGNED its dotns_status, each with what to check next](diagrams/registration-triage.svg)
 
 ```bash
 sudo docker compose exec -T postgres psql -U device_attestation -d device_attestation \
@@ -585,7 +662,7 @@ sudo docker compose exec -T postgres psql -U device_attestation -d device_attest
   `group by payload_version` separates a client that signs a new format under an
   old declaration from individually bad signatures.
 - `last_error` `payload version 1 is no longer accepted: the runtime takes 2`
-  means the row was claimed before the People runtime dropped the username from
+  means the row was claimed before the People runtime dropped the device name from
   `PeopleLite.attest` and was still in the outbox when the upgrade was enacted.
   It is terminal: the client must claim again, signing format `2`. Drain the
   outbox before that upgrade to avoid it. A row deferred with `payload version 2
@@ -614,7 +691,7 @@ sudo docker compose exec -T postgres psql -U device_attestation -d device_attest
   while `outcome="ok"` stays flat is one slow inclusion holding the lane, and it
   clears itself; a sustained one is a pool or RPC problem worth looking at.
 - Independent check: query `Resources.UsernameOwnerOf("<base>.<NN>")` on the
-  People Chain. On a runtime whose `PeopleLite.attest` takes no username, query
+  People Chain. On a runtime whose `PeopleLite.attest` takes no device name, query
   `Resources.Consumers(<candidate account>)` instead: that runtime records the
   account, not the name.
 - A pass submits its whole claimed set as **one** `Utility.force_batch`, so rows
@@ -684,7 +761,7 @@ without shrinking the lane.
 
 A second, independent state machine on the same row. `status` is the People
 registration; `dotns_status` is the Asset Hub reservation. **A dotNS failure
-never changes `status`.** `ASSIGNED` + `DOTNS_FAILED_TERMINAL` means the username
+never changes `status`.** `ASSIGNED` + `DOTNS_FAILED_TERMINAL` means the device name
 works and the dotNS name does not.
 
 ```bash
@@ -712,7 +789,7 @@ sudo docker compose exec -T postgres psql -U device_attestation -d device_attest
   whitelist, in the meantime reverts with `PersonhoodNameUnavailable`, which
   shows as an undecoded contract failure until the gateway decodes it.
 - `ABANDONED` — the People half reached `FAILED_TERMINAL`, so this half was never
-  attempted. Nothing is wrong with the reservation; there is no username to
+  attempted. Nothing is wrong with the reservation; there is no device name to
   attach a name to. Diagnose the People `last_error`. With `dotns_last_error`
   `duplicate claim: …` instead, the row is `ASSIGNED` but another row already
   holds its account's device name on Asset Hub (or is putting it there), so
@@ -930,7 +1007,7 @@ Everything is in the checkout's `.env` (mode 600); apply changes with
 ## Draining the outbox for a People runtime upgrade
 
 A People runtime upgrade that changes `PeopleLite.attest`'s consumer
-registration (dropping the username and reserved name from it) also changes what the consumer signature covers. A row signed for the old
+registration (dropping the device name and reserved name from it) also changes what the consumer signature covers. A row signed for the old
 runtime cannot land on the new one: the writer fails it as
 `payload version 1 is no longer accepted`, and only the client can claim again.
 Drain the outbox before the upgrade is enacted so no row is caught by it.
@@ -1008,7 +1085,7 @@ in the rebuilt projection.
 
 **The device-attestation database needs a decision, so it is a script.** Its
 outbox is not derivable from anything: `username_reservations` rows name
-usernames no chain will confirm, and every row except an old `FAILED_TERMINAL`
+device names no chain will confirm, and every row except an old `FAILED_TERMINAL`
 one keeps occupying a discriminator, `ASSIGNED` rows included. A base with 100
 historical assigned rows reports `EXHAUSTED` against an empty chain. But the same database also holds `app_attest_keys` (per-install device
 keys; clearing them makes every tester reinstall) and `registration_vouchers`.
@@ -1178,53 +1255,96 @@ you expect.
 
 ## Failure modes
 
+Start here when something looks wrong. The chart finds the component; each
+table below lists that component's symptoms, most common first, with the log
+line or status to look for.
+
+![Failure triage: each symptom points to the failure-modes table for its component](diagrams/failure-triage.svg)
+
+### Registration intake and the queue
+
 | Symptom | Action |
 |---|---|
 | `POST /api/v1/usernames` answers `409` `Too many pending username claims for this account` | The caller's JWT subject already holds `USERNAME_MAX_OPEN_CLAIMS_PER_SUBJECT` (default 3) open claims, on any base: rows still `QUEUED`, `RESERVED`, `SUBMITTING` or `RETRY_AFTER`, plus `FAILED_TERMINAL` rows for 30 minutes after they failed. It clears as they land or the failures age out. To see what it holds: `select base, status, count(*) from username_reservations where account_id = '<subject>' and status <> 'ASSIGNED' and (status <> 'FAILED_TERMINAL' or updated_at > now() - interval '30 minutes') group by 1, 2;`. Recent `FAILED_TERMINAL` rows dominating is a client whose claims keep failing on chain (read their `last_error`) or someone cycling claims that fail. One honest subject waiting on a long queue (`QUEUE_ENABLED`) with several claims is rare; raise the cap if it is not, or set it to `0` to disable it. To spot many subjects converging on one base (the cap no longer bounds that), `select account_id, count(*) from username_reservations where base = '<base>' and status <> 'ASSIGNED' group by 1 order by 2 desc;`. |
-| `POST /api/v1/usernames` answers `202` with a username other than the one requested | The candidate account already holds a device name, and a claim for it is answered with that name ([one name per account](architecture.md)): a live claim in the outbox, by any subject, or a label in Asset Hub's `DotnsGateway::AccountNames`. Nothing was stored. The log line is `claim answered with the candidate's existing device name`, with `source` `outbox` or `asset_hub`. The account is matched by its 32 bytes, so the same account under another SS58 prefix counts. To see the account's rows: `select id, full_username, status, dotns_status, account_id, created_at from username_reservations where candidate_key = ss58_account_key('<SS58>') order by created_at;`. When the answering row is `ASSIGNED` with a dead `dotns_status` (`FAILED_TERMINAL`, `EXPIRED`, `ABANDONED`) and the request carried a newer `dotns` signature for the same name, its dotNS half is re-opened: log line `dotNS half re-armed with a fresh reservation signature`. |
-| A row is `FAILED_TERMINAL` with `not assigned, candidate already registered: …` | On a People runtime without usernames, the chain showed its candidate as registered, but another row for the same candidate is already `ASSIGNED`; the message names its username. (A runtime that keeps usernames reads the row's own name instead, so it never writes this.) The row was a second claim for an account that has its device name, and its dotNS half is `ABANDONED`. Nothing to do. Intake answers such claims with the existing name, so a new one means two claims raced past it, or were stored before it. |
+| `POST /api/v1/usernames` answers `202` with a device name other than the one requested | The candidate account already holds a device name, and a claim for it is answered with that name ([one name per account](architecture.md)): a live claim in the outbox, by any subject, or a label in Asset Hub's `DotnsGateway::AccountNames`. Nothing was stored. The log line is `claim answered with the candidate's existing device name`, with `source` `outbox` or `asset_hub`. The account is matched by its 32 bytes, so the same account under another SS58 prefix counts. To see the account's rows: `select id, full_username, status, dotns_status, account_id, created_at from username_reservations where candidate_key = ss58_account_key('<SS58>') order by created_at;`. When the answering row is `ASSIGNED` with a dead `dotns_status` (`FAILED_TERMINAL`, `EXPIRED`, `ABANDONED`) and the request carried a newer `dotns` signature for the same name, its dotNS half is re-opened: log line `dotNS half re-armed with a fresh reservation signature`. |
+| `POST /api/v1/usernames` answers `503` `INTAKE_PAUSED` | `INTAKE_PAUSED=true` is set for an [outbox drain](#draining-the-outbox-for-a-people-runtime-upgrade). Unset it once the upgrade is through. |
+| Writer: `queue advancer is down with claims queued; holding the throttle` | The registration queue is enabled but `registration-queue` is dead, so free-lane claims park as `QUEUED` and nothing drains. This is deliberate: the queue is the free lane's throughput control and a dead queue never falls back to unthrottled registration. Restart it. To retire the queue instead, set `QUEUE_ENABLED=false` for **both** `device-attestation-api` and the writer (writer last). Treat a warning that survives one restart as a page. |
+| `QUEUED` rows draining with the advancer down, or stranded-queue warnings while intake goes direct | `QUEUE_ENABLED` is split between api and writer. Writer off + api on = the janitor silently drains a queue the api is still filling, and the throttle is gone. Writer on + api off = warnings about leftovers no new claim joins. The values must match; `scripts/verify_compose_boundaries.sh` pins both. |
+
+### The chain writer
+
+| Symptom | Action |
+|---|---|
+| A row is `FAILED_TERMINAL` with `not assigned, candidate already registered: …` | On a People runtime without device names, the chain showed its candidate as registered, but another row for the same candidate is already `ASSIGNED`; the message names its device name. (A runtime that keeps device names reads the row's own name instead, so it never writes this.) The row was a second claim for an account that has its device name, and its dotNS half is `ABANDONED`. Nothing to do. Intake answers such claims with the existing name, so a new one means two claims raced past it, or were stored before it. |
 | Writer log `another row was assigned to this candidate; dotNS halves closed so the account keeps one name on Asset Hub` | A row was assigned from the chain's own evidence while a writer before the one-name rule had left another row for the same account `ASSIGNED`. One dotNS half stays open (the other row's if its name is already reserved or in flight, otherwise this row's); the rest are `ABANDONED`. Nothing to do. |
 | Writer log `closed dotNS halves of duplicate claims: their account already holds a device name` | The dotNS lane, before it claims, found open dotNS halves of `ASSIGNED` rows whose account already has another `ASSIGNED` row reserved, in flight, or open and stored first, and closed them as `ABANDONED` (`closed` is how many). Expected only while a writer of a release before the one-name rule is still running, as during a rolling deploy: it can still assign a duplicate. Nothing to do; if it keeps appearing after every writer runs this release, two claims for one account raced past intake. |
-| `POST /api/v1/usernames` answers `503` `INTAKE_PAUSED` | `INTAKE_PAUSED=true` is set for an [outbox drain](#draining-the-outbox-for-a-people-runtime-upgrade). Unset it once the upgrade is through. |
-| `readyz`: `chain: down` | The service's chain RPC is unreachable or changed — check `PEOPLE_RPC_URL`, or `ASSET_HUB_RPC_URL` for `username-indexer`. |
-| `readyz`: `asset_hub: down` | Asset Hub RPC unreachable — check `ASSET_HUB_RPC_URL`. Only `device-attestation-api` (and `all-in-one`) gate on it: availability and registration read `LiteLabelOwner` there. |
 | Writer: `registration parked without spending an attempt` / `dotns reservation parked …` | Usually the signer cannot pay fees on that chain. For registrations it can also be the runtime refusing every claim right now: the `reason` names `PeopleLite::NoAttestationAllowance`, `PaidRegistrationLimitReached`, `TooManyLitePeople` or `LitePeopleCollectionNotCreated`. Those are dispatch errors, so unlike a funding park each parked pass pays one fee for the batch it submitted; fix the attester's allowance or the runtime setup and the rows resume on their own. For a funding park: Rows are held in `RETRY_AFTER` at an unchanged `attempt` and resume by themselves once funded — nothing is lost and no restart is needed. Fund the signer named in the accompanying `chain-writer signer balance below floor` warning (`ATTESTER_SIGNER_BALANCE_FLOOR_PLANCK` is the threshold, and the two chains hold **separate** balances for the same account). A park that persists past a top-up is not a funding problem: read the `reason` field. |
 | Writer: `submission deferred without spending an attempt` | The signer's next nonce is held by an earlier transaction of ours still in the node's pool (`priority of the transaction is too low`, `Transaction Already Imported`) or a submit passed `CHAIN_WRITER_FINALIZE_SECS` without being seen finalized. Rows wait 30s at an unchanged `attempt` and resume by themselves; nothing is lost and no restart is needed. Expect a short burst behind one slow inclusion — that is the mechanism working. Persisting for many minutes means the incumbent transaction is not being included: check finality lag and the RPC endpoint, and confirm the signer can pay fees (an unfunded signer parks instead, see the row above). Do **not** restart the writer to clear it — a restart re-reads the nonce and hits the same pool. |
 | Writer: `submission deferred …; the signer's nonce was already consumed on chain` | The node refused the signed nonce as `Transaction is outdated`: it is below the signer's current nonce. The writer reads its nonce with `system_accountNextIndex` (best block plus our pool transactions), so an occasional one after a reconnect or finalize timeout is expected; rows wait 6s at an unchanged `attempt` and re-read. A steady stream means **something else is signing from the writer's account** on that chain (another deployment or a manual script) — find and stop it; the writer cannot out-race it. |
 | Writer: `rejected deterministically, not retried` in `last_error` | `PeopleLite` or `Resources` rejected the row's own payload in an included block. Another submission would get the same answer, so the row fails on the first pass instead of paying `CHAIN_WRITER_MAX_ATTEMPTS` fees. Any error from those two pallets does this except `NoAttestationAllowance`, `PaidRegistrationLimitReached`, `TooManyLitePeople` and `LitePeopleCollectionNotCreated`: they are about the attester or the network, so they park the row instead (row above). **Payload rejections** (`InvalidAttestationSignature`, `InvalidProofOfOwnership`, `InvalidConsumerRegistrationAccount`, `KeyAlreadyInUse`, `AccountInUse`) mean the client sent a bad or already-used claim. A burst from one client build is a client bug (`group by payload_version`, see Registration outbox); a burst across many fresh subjects for one base is someone trying to exhaust that base. **Reservation rejections** come from the row's `reserved_username` (the personhood name) leg, which `attest` checks **before** it writes the device name: `Resources::UsernameReservationTaken` (that name is owned by someone else), `Resources::QueueFull` (its reservation queue is at `MaxReservationQueueLength`, 10 on next-people-paseo), `Resources::AlreadyHasReservation` (the candidate already reserved another name). Intake refuses these claims with a `409` before a row exists, so a row that reaches here raced that check — a queue that filled in between. The writer **cannot** resubmit without the reservation: the consumer signature covers `reserved_username`, so only the client can re-sign. The client must re-register for another `dotns.reservedUsername` — dropping the reservation leg is not an option any client implements. Note `QueueFull` is not immutable in principle — entries expire and `remove_expired_username_reservation` is permissionless — but nothing drains within the seconds the backoff spans. The device name is unaffected only if `status` is `ASSIGNED`; if it is `FAILED_TERMINAL` the discriminator that row holds is released 30 minutes after it failed (`FAILED_DISCRIMINATOR_HOLD`). |
+| Rows stuck in `RETRY_AFTER` with wasm-trap errors | Invalid payload for `PeopleLite.attest`, or attester/proxy authorization missing on-chain. |
+| Writer exits at boot | Bad `CHAIN_WRITER_SIGNER_SURI`, or Postgres unreachable. |
+| Writer: rows deferred now and then with `Transaction has a bad signature` (or, rarely, `ancient birth block`) | Nothing to do. A registration transaction is mortal for 64 blocks, and once that window has passed the runtime checks it against a later block's hash, so an expired transaction is refused as a bad signature. A birth block reorged off the best chain is refused the same way. The writer defers the row without spending an attempt and signs it afresh on the next pass. It dates transactions from the finalized block, or from the best block once finality lags more than 32 blocks behind, so this should be occasional. A steady run means the node's best and finalized heads disagree with what the writer read: check the RPC node's sync and the relay chain's finality. |
+| Every extrinsic failing with `Transaction has a bad signature`, nonce back at 0, on every pass | The chain was reset: the process still holds the old genesis hash, captured when its client connected. The writer defers these rows rather than failing them, so nothing is lost, but nothing lands either. **Restart the service** — reconnecting alone does not re-read it. Then re-check the [chain prerequisites](#chain-prerequisites). |
+
+### Chains, runtimes and RPC endpoints
+
+| Symptom | Action |
+|---|---|
+| `readyz`: `chain: down` | The service's chain RPC is unreachable or changed — check `PEOPLE_RPC_URL`, or `ASSET_HUB_RPC_URL` for `username-indexer`. |
+| `readyz`: `asset_hub: down` | Asset Hub RPC unreachable — check `ASSET_HUB_RPC_URL`. Only `device-attestation-api` (and `all-in-one`) gate on it: availability and registration read `LiteLabelOwner` there. |
 | Availability checks failing while `readyz` is green | The endpoint does not serve the legacy `state_queryStorageAt` method (a trimmed or `chainHead`-only RPC or proxy). Availability reads all 100 `{base}.{NN}` keys in one such request on each chain it reads, and the writer resolves `UsernameOwnerOf` or `Consumers` (People, depending on the runtime) and `LiteLabelOwner` (Asset Hub) for a whole claimed set the same way, so writer passes fail wholesale too — but `readyz` only probes that each chain answers, not that it serves this method, so readiness can stay green. Repoint `PEOPLE_RPC_URL` and `ASSET_HUB_RPC_URL` at full nodes. A response that is incomplete, doubled, or for another block also fails closed by design — never as "available". |
+| At boot: `the connected People runtime lacks what this role relies on` (or `Asset Hub`), with one line per item | The endpoint serves a runtime without something this role uses, or in another shape. Check the endpoint is the network you meant first. If it is, the runtime changed under this release: each line names the pallet and item, and whether it is missing or reshaped (`takes [...], the code encodes [...]`, `has N key(s)`). A `transaction extensions` line means the runtime added a signed extension this build cannot encode; every transaction would be refused, so the role stops before signing any. Upgrade to a release that supports the runtime. On the writer's dotNS lane the same message parks the lane (`dub_dotns_lane_connected` = 0) instead of stopping the writer; on `turn-api` it stops proof roots. |
+| Every extrinsic rejected by the node with a wasm trap in `validate_transaction` (no `Invalid::…` reason at all) | The transaction did not **decode**, so the runtime panicked before validating anything — the extension payload is the wrong shape for the extrinsic format. A v4 signed extrinsic carries no extension-version byte and must be encoded with extension version **0**, which on these runtimes is a shorter list than the highest version they declare. The writer encodes version 0 itself (`chain_client::create_signed_v4`); `invite-tickets` signs through subxt's `create_signed`, where 0.50 encoded the highest version and produced exactly this trap and 0.51 fixed it. `chain-types`' `a_v4_extrinsic_resolves_to_extension_version_zero` fails in CI if a dependency bump regresses it. Seeing this in the wild means either that regression or a tuple that cannot satisfy a name version 0 declares. Distinguish from the row below: a *bad signature* decoded fine and failed a check. |
+| `device-attestation-api` never healthy | It blocks on the People Chain RPC at startup. Check connectivity to `PEOPLE_RPC_URL`. |
+
+### Search and the indexer
+
+| Symptom | Action |
+|---|---|
+| `username-indexer` never healthy | Check its Postgres, its RPC, and its bootstrap logs. |
+| Search fails while device-attestation routes work | Check the indexer's logs and its edge route; for a direct `readyz`, layer the debug overlay and curl `127.0.0.1:8081`. |
+| A just-registered device name is not in search results | With `SPECULATIVE_INDEXING_ENABLED` on (the default) the expected gap is about one block after the registration is *authored*, not after it is finalized. Check `dub_indexer_checkpoint_lag_blocks` first: a climbing lag means the projection is genuinely behind (a restart backlog is replayed block by block). A **flat, near-zero lag** means the indexer is caught up and the row is being withheld downstream — search hides accounts whose `identifier_key` predates chat-spec RFC-0004, so a client that sets that key in a later transaction than the one registering the username is invisible until it lands. |
+| `best block subscription dropped; resubscribing` repeating, or `dub_indexer_subscribed` flapping | The RPC endpoint accepts the subscription and closes it. Retries back off exponentially to 60s, and the `SYNC_INTERVAL_SECS` fallback still forces a pass, so the projection keeps advancing — but at poll speed, not block speed. Check the endpoint's subscription limits, or repoint the indexer's `ASSET_HUB_RPC_URL`. |
+| A device name appeared in search and then vanished | Expected, and rare: a speculative row whose block was discarded at the tip. `dub_indexer_speculative_retracted_total` counts them. It re-appears once the registration lands on the canonical chain — usually, but not always: the registration is re-submitted against a chain where the name may since have been taken, and a name is owned by one account forever. If the rate is high, the endpoint's fork rate is high — check `dub_chain_finality_trail_blocks`, or set `SPECULATIVE_INDEXING_ENABLED=false` to serve finalized state only. `dub_indexer_speculative_failed_total` climbing instead means the window could not be read at all; the finalized projection is unaffected, but nothing is being admitted early. |
+| `unfinalized window too wide; admitting nothing new` | The best head has run more than `MAX_SPECULATIVE_WINDOW` (64) blocks ahead of finality, so the chain's finality is stalled rather than merely trailing. The indexer stops admitting new speculative rows and search goes back to finalized-only latency for anything new — but rows already held are still re-checked against the best head every pass, so nothing gets stranded for the length of the stall. Investigate finality on the chain, not the indexer. `dub_indexer_speculative_stood_down_total` counts it. |
+| Public search suddenly returning `402` | The proof-of-compute gate is on. Expected for anonymous callers; if *authenticated* clients see it, the indexer's verify-only JWT material is wrong — compare it against `device-attestation-api`'s `/.well-known/jwks.json`. |
+| `402 puzzle has already been used` on a first attempt | The client is reusing a puzzle (one solve = one request), or a proxy is retrying. Each request needs a fresh `POST /api/v1/poc/issue`. |
+| `spent_puzzles` growing without bound | The pruner is failing (`pruning expired spent puzzles failed`). Rows are harmless but unbounded until it recovers. |
+
+### Invite tickets
+
+| Symptom | Action |
+|---|---|
 | Claims returning `422 Pool exhausted` | The ticket pool drained. Check `invite-tickets-pool` logs: `ticket batch finalized … registered=0` means the inviter is out of `AvailableInvites` quota or unauthorized; `pool tick failed` means RPC or signer trouble. Pool size is logged each tick — treat sustained `available < ~10% of POOL_TARGET_SIZE` as the alert threshold. |
 | `invite-tickets-pool`: `POOL_DIMS names the retired Game DIM` | The environment still sets the old `POOL_DIMS=Game,ProofOfInk`. Game invitations left the runtime, so the pool skips `Game` and mints `ProofOfInk` only. Set `POOL_DIMS=ProofOfInk` to clear the warning. `POOL_DIMS=Game` alone fails at boot, because no DIM is left. |
 | Claims returning `410 Gone` with `dim: "Game"` | Expected: a client still asks for Game tickets, which the runtime no longer accepts. Players join a game with devicehood or personhood. The old `Game` rows stay in the database, unclaimable. |
 | `invite-tickets-pool`: `another maintainer instance holds the pool lock` | A second replica or a stuck deploy overlap. Scale back to exactly one. |
-| Writer: `queue advancer is down with claims queued; holding the throttle` | The registration queue is enabled but `registration-queue` is dead, so free-lane claims park as `QUEUED` and nothing drains. This is deliberate: the queue is the free lane's throughput control and a dead queue never falls back to unthrottled registration. Restart it. To retire the queue instead, set `QUEUE_ENABLED=false` for **both** `device-attestation-api` and the writer (writer last). Treat a warning that survives one restart as a page. |
-| `QUEUED` rows draining with the advancer down, or stranded-queue warnings while intake goes direct | `QUEUE_ENABLED` is split between api and writer. Writer off + api on = the janitor silently drains a queue the api is still filling, and the throttle is gone. Writer on + api off = warnings about leftovers no new claim joins. The values must match; `scripts/verify_compose_boundaries.sh` pins both. |
-| Rows stuck in `RETRY_AFTER` with wasm-trap errors | Invalid payload for `PeopleLite.attest`, or attester/proxy authorization missing on-chain. |
-| At boot: `the connected People runtime lacks what this role relies on` (or `Asset Hub`), with one line per item | The endpoint serves a runtime without something this role uses, or in another shape. Check the endpoint is the network you meant first. If it is, the runtime changed under this release: each line names the pallet and item, and whether it is missing or reshaped (`takes [...], the code encodes [...]`, `has N key(s)`). A `transaction extensions` line means the runtime added a signed extension this build cannot encode; every transaction would be refused, so the role stops before signing any. Upgrade to a release that supports the runtime. On the writer's dotNS lane the same message parks the lane (`dub_dotns_lane_connected` = 0) instead of stopping the writer; on `turn-api` it stops proof roots. |
-| Every extrinsic rejected by the node with a wasm trap in `validate_transaction` (no `Invalid::…` reason at all) | The transaction did not **decode**, so the runtime panicked before validating anything — the extension payload is the wrong shape for the extrinsic format. A v4 signed extrinsic carries no extension-version byte and must be encoded with extension version **0**, which on these runtimes is a shorter list than the highest version they declare. The writer encodes version 0 itself (`chain_client::create_signed_v4`); `invite-tickets` signs through subxt's `create_signed`, where 0.50 encoded the highest version and produced exactly this trap and 0.51 fixed it. `chain-types`' `a_v4_extrinsic_resolves_to_extension_version_zero` fails in CI if a dependency bump regresses it. Seeing this in the wild means either that regression or a tuple that cannot satisfy a name version 0 declares. Distinguish from the row below: a *bad signature* decoded fine and failed a check. |
-| Writer: rows deferred now and then with `Transaction has a bad signature` (or, rarely, `ancient birth block`) | Nothing to do. A registration transaction is mortal for 64 blocks, and once that window has passed the runtime checks it against a later block's hash, so an expired transaction is refused as a bad signature. A birth block reorged off the best chain is refused the same way. The writer defers the row without spending an attempt and signs it afresh on the next pass. It dates transactions from the finalized block, or from the best block once finality lags more than 32 blocks behind, so this should be occasional. A steady run means the node's best and finalized heads disagree with what the writer read: check the RPC node's sync and the relay chain's finality. |
-| Every extrinsic failing with `Transaction has a bad signature`, nonce back at 0, on every pass | The chain was reset: the process still holds the old genesis hash, captured when its client connected. The writer defers these rows rather than failing them, so nothing is lost, but nothing lands either. **Restart the service** — reconnecting alone does not re-read it. Then re-check the [chain prerequisites](#chain-prerequisites). |
-| Writer exits at boot | Bad `CHAIN_WRITER_SIGNER_SURI`, or Postgres unreachable. |
-| `device-attestation-api` never healthy | It blocks on the People Chain RPC at startup. Check connectivity to `PEOPLE_RPC_URL`. |
 | `invite-tickets-api` exits at boot naming `ProofOfInk` | Its `PEOPLE_RPC_URL` names a runtime without `ProofOfInk` (polkadot-test), where its tickets cannot be redeemed. Disable the invite-tickets workloads there. An unreachable RPC does not stop it: it waits up to 10 s, logs `People runtime unreachable; starting without the ProofOfInk check` and serves, with `network: null` on `/api/v1/version`. |
-| `username-indexer` never healthy | Check its Postgres, its RPC, and its bootstrap logs. |
-| Search fails while device-attestation routes work | Check the indexer's logs and its edge route; for a direct `readyz`, layer the debug overlay and curl `127.0.0.1:8081`. |
-| A just-registered username is not in search results | With `SPECULATIVE_INDEXING_ENABLED` on (the default) the expected gap is about one block after the registration is *authored*, not after it is finalized. Check `dub_indexer_checkpoint_lag_blocks` first: a climbing lag means the projection is genuinely behind (a restart backlog is replayed block by block). A **flat, near-zero lag** means the indexer is caught up and the row is being withheld downstream — search hides accounts whose `identifier_key` predates chat-spec RFC-0004, so a client that sets that key in a later transaction than the one registering the username is invisible until it lands. |
-| `best block subscription dropped; resubscribing` repeating, or `dub_indexer_subscribed` flapping | The RPC endpoint accepts the subscription and closes it. Retries back off exponentially to 60s, and the `SYNC_INTERVAL_SECS` fallback still forces a pass, so the projection keeps advancing — but at poll speed, not block speed. Check the endpoint's subscription limits, or repoint the indexer's `ASSET_HUB_RPC_URL`. |
-| A username appeared in search and then vanished | Expected, and rare: a speculative row whose block was discarded at the tip. `dub_indexer_speculative_retracted_total` counts them. It re-appears once the registration lands on the canonical chain — usually, but not always: the registration is re-submitted against a chain where the name may since have been taken, and a name is owned by one account forever. If the rate is high, the endpoint's fork rate is high — check `dub_chain_finality_trail_blocks`, or set `SPECULATIVE_INDEXING_ENABLED=false` to serve finalized state only. `dub_indexer_speculative_failed_total` climbing instead means the window could not be read at all; the finalized projection is unaffected, but nothing is being admitted early. |
-| `unfinalized window too wide; admitting nothing new` | The best head has run more than `MAX_SPECULATIVE_WINDOW` (64) blocks ahead of finality, so the chain's finality is stalled rather than merely trailing. The indexer stops admitting new speculative rows and search goes back to finalized-only latency for anything new — but rows already held are still re-checked against the best head every pass, so nothing gets stranded for the length of the stall. Investigate finality on the chain, not the indexer. `dub_indexer_speculative_stood_down_total` counts it. |
+
+### TURN
+
+| Symptom | Action |
+|---|---|
 | `turn-api` exits: `TURN_PROOF_PRODUCTS: must list at least one product id` | The proof route is enabled with no accepted product. Every proof is made under a product-scoped context, so the list is required — set it, or turn the feature off. |
 | `/api/v1/turn/issue-with-proof` returns 503 `All verification slots are busy.` | The proof route ran out of verification capacity: every slot stayed busy for `TURN_PROOF_MAX_WAIT_MS`, or the queue already held `TURN_PROOF_MAX_WAITERS`. `dub_turn_proof_busy_total{reason}` says which, and so does the `proof verification saturated` `warn` line, which counts each reason apart. Add CPU or replicas and raise `TURN_PROOF_CONCURRENCY` to match — see [TURN proof issuance capacity](#turn-proof-issuance-capacity). A 503 `ring roots not yet available` instead means no root snapshot has loaded (`proof ring roots not loaded` in the log). |
 | `/api/v1/turn/issue` returns 503 | Only possible on `TURN_PROVIDER=cloudflare`: Cloudflare could not issue *and* no cached credential is usable. Two distinct log lines say which. `cloudflare rejected TURN issuance` (`error`) is Cloudflare answering 4xx — a wrong, revoked or mis-scoped `TURN_API_TOKEN`, or a `TURN_KEY_ID` it cannot mint against; that answer is never absorbed by the cache, so it surfaces on the first request rather than when the cache runs out. `cloudflare unreachable` is the transient path: a `warn` means callers are being served the cached credential, an `error` means there is nothing left to serve. The 503 does not consume the caller's rate-limit slot. `turn-api` is stateless, so `readyz` never gates on this. |
 | TURN 201s minted but the relay rejects the credentials | `TURN_PROVIDER=coturn` only: `TURN_SECRET` or `TURN_AUTH_ALGORITHM` has drifted from the relay's config. They must match exactly; rotate together. `turn-api` computes locally and cannot detect this, so `readyz` never gates on it either. |
 | `turn-api` exits: `TURN_SECRET is set but the provider is cloudflare` | A relay deployment upgraded without naming its provider. Set `TURN_PROVIDER=coturn` to keep the relay, or remove `TURN_SECRET` to move to Cloudflare. Deliberately fatal: booting on Cloudflare defaults would fail at request time instead. |
 | Every caller gets the same TURN username | `TURN_PROVIDER=cloudflare` only: the cached credential is being served because Cloudflare is down, which suspends the per-request unlinkability until it returns. Expected during an outage; if it persists, fix issuance — the log line naming the cache is `warn`-level and repeats on every request. |
-| Public search suddenly returning `402` | The proof-of-compute gate is on. Expected for anonymous callers; if *authenticated* clients see it, the indexer's verify-only JWT material is wrong — compare it against `device-attestation-api`'s `/.well-known/jwks.json`. |
-| `402 puzzle has already been used` on a first attempt | The client is reusing a puzzle (one solve = one request), or a proxy is retrying. Each request needs a fresh `POST /api/v1/poc/issue`. |
-| `spent_puzzles` growing without bound | The pruner is failing (`pruning expired spent puzzles failed`). Rows are harmless but unbounded until it recovers. |
+
+### Database and migrations
+
+| Symptom | Action |
+|---|---|
 | Every device-attestation role fails at boot: `payment_requests is not empty; export it before dropping` | Migration `0010` drops the retired paid lane's table and refuses while it holds rows, which would mean a quote was issued somewhere. Nothing is applied and every process that connects to the database stops at startup. Export the rows (`CONFIRMED` and `FAILED_CONFLICT` ones record money received) and settle them with support, then `DELETE FROM payment_requests` and restart. |
 | An image older than migration `0010` fails at boot after the upgrade | sqlx refuses to start against a database holding a migration the binary does not know, and `0010` does not restore `payment_requests`. Roll forward instead; returning to an older image means restoring a backup taken before the upgrade. |
 | `migration N was previously applied but has been modified` | The volume holds an older schema. Back up first, then `docker compose down && docker volume rm <project>_pgdata && docker compose up -d`. **This destroys database state.** |
+
+### The edge and the host
+
+| Symptom | Action |
+|---|---|
 | No TLS certificate | DNS not propagated, 80/443 blocked, or another process holding the ports. `dig +short <domain>`, `sudo ss -ltnp '( sport = :443 )'`, and the edge project's logs. |
 | Edge answers 502 | The upstream alias does not resolve: the environment project is down, or its `ENV_ID` does not match the Caddyfile's upstream suffix. `sudo docker network inspect dub-edge`. |
 | `network dub-edge not found` | Created out of band, once per host: `sudo docker network create dub-edge`. |

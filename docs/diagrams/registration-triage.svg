@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="1096" height="520" viewBox="0 0 1096 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="registration-triage-title registration-triage-desc" id="registration-triage-root">
+        <title id="registration-triage-title">Where is my registration?</title>
+        <desc id="registration-triage-desc">Triage for one username_reservations row: its status says whether it is waiting for the queue, with the writer, retrying, failed or ASSIGNED, and for an ASSIGNED row the dotns_status says whether the dotNS half is absent, reserved on Asset Hub, in progress or dead.</desc>
+        <defs>
+      <style>#registration-triage-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #registration-triage-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #registration-triage-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#registration-triage-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="registration-triage-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="registration-triage-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="registration-triage-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <path d="M176,88 V120" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#registration-triage-arrow)"/>
+        <path d="M176,176 V444 Q176,452 184,452 H224" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#registration-triage-arrow)"/>
+        <path d="M176,236 H224" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#registration-triage-arrow)"/>
+        <circle cx="176" cy="236" r="3" fill="#2d3142"/>
+        <path d="M176,308 H224" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#registration-triage-arrow)"/>
+        <circle cx="176" cy="308" r="3" fill="#2d3142"/>
+        <path d="M176,380 H224" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#registration-triage-arrow)"/>
+        <circle cx="176" cy="380" r="3" fill="#2d3142"/>
+        <path d="M240,148 H664" fill="none" stroke="#bf4520" stroke-width="1.4" marker-end="url(#registration-triage-arrow-accent)"/>
+        <path d="M736,176 V444 Q736,452 744,452 H784" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#registration-triage-arrow)"/>
+        <path d="M736,236 H784" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#registration-triage-arrow)"/>
+        <circle cx="736" cy="236" r="3" fill="#2d3142"/>
+        <path d="M736,308 H784" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#registration-triage-arrow)"/>
+        <circle cx="736" cy="308" r="3" fill="#2d3142"/>
+        <path d="M736,380 H784" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#registration-triage-arrow)"/>
+        <circle cx="736" cy="380" r="3" fill="#2d3142"/>
+        <rect x="424" y="128" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="452" y="137" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ASSIGNED</text>
+        <rect x="40" y="40" width="272" height="48" rx="20" fill="#f5f5f5"/>
+        <rect x="40" y="40" width="272" height="48" rx="20" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+        <text x="176" y="59" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">select … from username_reservations</text>
+        <text x="176" y="72" fill="#2d3142" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">where full_username = &#x27;alice.07&#x27;</text>
+        <polygon points="176,120 240,148 176,176 112,148" fill="#f5f5f5"/>
+        <polygon points="176,120 240,148 176,176 112,148" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="176" y="152" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">status</text>
+        <polygon points="736,120 808,148 736,176 664,148" fill="#f5f5f5"/>
+        <polygon points="736,120 808,148 736,176 664,148" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="736" y="152" fill="#2d3142" font-size="11" font-weight="600" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">dotns_status</text>
+        <rect x="224" y="208" width="352" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="224" y="208" width="352" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="400" y="222" fill="#4f5d75" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.1em">QUEUED</text>
+        <text x="400" y="240" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Waiting for registration-queue.</text>
+        <text x="400" y="253" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Is the advancer running?</text>
+        <rect x="224" y="280" width="352" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="224" y="280" width="352" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="400" y="294" fill="#4f5d75" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.1em">RESERVED / SUBMITTING</text>
+        <text x="400" y="312" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Writer has it or will claim it next pass.</text>
+        <text x="400" y="325" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Old? Check writer logs and outbox ages.</text>
+        <rect x="224" y="352" width="352" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="224" y="352" width="352" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="400" y="366" fill="#4f5d75" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.1em">RETRY_AFTER</text>
+        <text x="400" y="384" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Read last_error and attempt.</text>
+        <text x="400" y="397" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Low attempt on many rows = batch failing, not rows.</text>
+        <rect x="224" y="424" width="352" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="224" y="424" width="352" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="400" y="438" fill="#4f5d75" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.1em">FAILED_TERMINAL</text>
+        <text x="400" y="456" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Read last_error.</text>
+        <text x="400" y="469" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Client must claim again.</text>
+        <rect x="784" y="208" width="272" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="784" y="208" width="272" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="920" y="229" fill="#4f5d75" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.1em">NULL</text>
+        <text x="920" y="247" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">No dotNS block. Done.</text>
+        <rect x="784" y="280" width="272" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="784" y="280" width="272" height="56" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+        <text x="920" y="294" fill="#bf4520" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.1em">RESERVED</text>
+        <text x="920" y="312" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Done; on Asset Hub.</text>
+        <text x="920" y="325" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Searchable once indexed.</text>
+        <rect x="784" y="352" width="272" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="784" y="352" width="272" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="920" y="366" fill="#4f5d75" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.1em">PENDING / SUBMITTING / RETRY_AFTER</text>
+        <text x="920" y="384" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">dotNS lane in progress.</text>
+        <text x="920" y="397" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Is it connected? Is the signer funded?</text>
+        <rect x="784" y="424" width="272" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="784" y="424" width="272" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="920" y="438" fill="#4f5d75" font-size="8" font-weight="500" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.1em">EXPIRED / FAILED_TERMINAL / ABANDONED</text>
+        <text x="920" y="456" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">See the dotNS lane section.</text>
+        <text x="920" y="469" fill="#4f5d75" font-size="10" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">A fresh signature re-arms it.</text>
+      </svg>

@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="960" height="624" viewBox="0 0 960 624" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="outbox-people-states-title outbox-people-states-desc" id="outbox-people-states-root">
+        <title id="outbox-people-states-title">People half of a reservation (status)</title>
+        <desc id="outbox-people-states-desc">State machine for the People registration status of a device-name reservation: a claim enters QUEUED or RESERVED, the writer moves it through SUBMITTING with RETRY_AFTER backoff, and it ends ASSIGNED or FAILED_TERMINAL.</desc>
+        <defs>
+      <style>#outbox-people-states-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', 'Noto Serif KR', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #outbox-people-states-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #outbox-people-states-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#outbox-people-states-root .diagram-container { overflow-x: visible; }
+}</style>
+  <marker id="outbox-people-states-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+  <marker id="outbox-people-states-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+  <marker id="outbox-people-states-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+  
+</defs>
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+<line x1="440" y1="54" x2="440" y2="104" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#outbox-people-states-arrow)"/>
+<rect x="448" y="70" width="124" height="12" rx="2" fill="#f5f5f5"/>
+<text x="452" y="79" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">INTAKE, QUEUE_ENABLED</text>
+<path d="M434,48 H224 Q216,48 216,56 V248 Q216,256 224,256 H360" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#outbox-people-states-arrow)"/>
+<rect x="104" y="136" width="104" height="12" rx="2" fill="#f5f5f5"/>
+<text x="204" y="145" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end" letter-spacing="0.06em">INTAKE, QUEUE OFF</text>
+<rect x="144" y="148" width="64" height="12" rx="2" fill="#f5f5f5"/>
+<text x="204" y="157" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="end" letter-spacing="0.06em">OR VOUCHER</text>
+<line x1="440" y1="152" x2="440" y2="232" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#outbox-people-states-arrow)"/>
+<rect x="448" y="168" width="104" height="12" rx="2" fill="#f5f5f5"/>
+<text x="452" y="177" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">ADVANCER PROMOTES</text>
+<rect x="448" y="180" width="136" height="12" rx="2" fill="#f5f5f5"/>
+<text x="452" y="189" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">(OR WRITER JANITOR WHEN</text>
+<rect x="448" y="192" width="104" height="12" rx="2" fill="#f5f5f5"/>
+<text x="452" y="201" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">THE QUEUE IS OFF)</text>
+<line x1="440" y1="280" x2="440" y2="360" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#outbox-people-states-arrow)"/>
+<rect x="448" y="302" width="80" height="12" rx="2" fill="#f5f5f5"/>
+<text x="452" y="311" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">WRITER CLAIMS</text>
+<rect x="448" y="314" width="88" height="12" rx="2" fill="#f5f5f5"/>
+<text x="452" y="323" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">AND BROADCASTS</text>
+<line x1="360" y1="372" x2="208" y2="372" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#outbox-people-states-arrow)"/>
+<rect x="246" y="340" width="76" height="12" rx="2" fill="#f5f5f5"/>
+<text x="284" y="349" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TRANSIENT OR</text>
+<rect x="228" y="352" width="112" height="12" rx="2" fill="#f5f5f5"/>
+<text x="284" y="361" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">WHOLE-BATCH FAILURE</text>
+<line x1="208" y1="396" x2="360" y2="396" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#outbox-people-states-arrow)"/>
+<rect x="238" y="402" width="92" height="12" rx="2" fill="#f5f5f5"/>
+<text x="284" y="411" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">BACKOFF ELAPSED</text>
+<line x1="440" y1="408" x2="440" y2="488" stroke="#bf4520" stroke-width="1.4" marker-end="url(#outbox-people-states-arrow-accent)"/>
+<rect x="448" y="428" width="108" height="12" rx="2" fill="#f5f5f5"/>
+<text x="452" y="437" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">ITEM SUCCEEDED, OR</text>
+<rect x="448" y="440" width="124" height="12" rx="2" fill="#f5f5f5"/>
+<text x="452" y="449" fill="#bf4520" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="start" letter-spacing="0.06em">CHAIN SHOWS IT LANDED</text>
+<line x1="520" y1="384" x2="672" y2="384" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#outbox-people-states-arrow)"/>
+<rect x="526" y="352" width="140" height="12" rx="2" fill="#f5f5f5"/>
+<text x="596" y="361" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">DETERMINISTIC REJECTION,</text>
+<rect x="534" y="364" width="124" height="12" rx="2" fill="#f5f5f5"/>
+<text x="596" y="373" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OR ATTEMPTS EXHAUSTED</text>
+<path d="M520,256 H752 Q760,256 760,264 V360" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#outbox-people-states-arrow)"/>
+<rect x="574" y="236" width="124" height="12" rx="2" fill="#f5f5f5"/>
+<text x="636" y="245" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PRE-SUBMIT GATE FAILS</text>
+<path d="M128,408 V572 Q128,580 136,580 H752 Q760,580 760,572 V408" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#outbox-people-states-arrow)"/>
+<rect x="238" y="560" width="124" height="12" rx="2" fill="#f5f5f5"/>
+<text x="300" y="569" fill="#5a6580" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">PRE-SUBMIT GATE FAILS</text>
+<line x1="520" y1="512" x2="558" y2="512" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#outbox-people-states-arrow)"/>
+<line x1="848" y1="384" x2="878" y2="384" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#outbox-people-states-arrow)"/>
+<circle cx="440" cy="48" r="6" fill="#2d3142"/>
+<rect x="360" y="104" width="160" height="48" rx="8" fill="#f5f5f5"/>
+<rect x="360" y="104" width="160" height="48" rx="8" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="440" y="132.2" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">QUEUED</text>
+<rect x="360" y="232" width="160" height="48" rx="8" fill="#f5f5f5"/>
+<rect x="360" y="232" width="160" height="48" rx="8" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="440" y="260.2" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">RESERVED</text>
+<rect x="360" y="360" width="160" height="48" rx="8" fill="#f5f5f5"/>
+<rect x="360" y="360" width="160" height="48" rx="8" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="440" y="388.2" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">SUBMITTING</text>
+<rect x="360" y="488" width="160" height="48" rx="8" fill="#f5f5f5"/>
+<rect x="360" y="488" width="160" height="48" rx="8" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+<text x="440" y="516.2" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">ASSIGNED</text>
+<rect x="48" y="360" width="160" height="48" rx="8" fill="#f5f5f5"/>
+<rect x="48" y="360" width="160" height="48" rx="8" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="128" y="388.2" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">RETRY_AFTER</text>
+<rect x="672" y="360" width="176" height="48" rx="8" fill="#f5f5f5"/>
+<rect x="672" y="360" width="176" height="48" rx="8" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="760" y="388.2" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">FAILED_TERMINAL</text>
+<circle cx="568" cy="512" r="8" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+<circle cx="568" cy="512" r="5" fill="#2d3142"/>
+<circle cx="888" cy="384" r="8" fill="#f5f5f5" stroke="#2d3142" stroke-width="1"/>
+<circle cx="888" cy="384" r="5" fill="#2d3142"/>
+
+      </svg>

@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="960" height="760" viewBox="0 0 960 760" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="dotns-sweep-title dotns-sweep-desc" id="dotns-sweep-root">
+        <title id="dotns-sweep-title">Settling a SUBMITTING row with no verdict</title>
+        <desc id="dotns-sweep-desc">A sweep decides a dotNS row left SUBMITTING without a verdict from chain evidence: once the signer nonce passes the row&#x27;s or its mortality runs out, it searches the finalized bodies for the transaction and takes the verdict, re-queues a transaction that never landed, or re-queues with one attempt after five sweeps with an unreadable body.</desc>
+        <defs>
+      <style>#dotns-sweep-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #dotns-sweep-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #dotns-sweep-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#dotns-sweep-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="dotns-sweep-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="dotns-sweep-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="dotns-sweep-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+<path d="M 480,112 V 144" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#dotns-sweep-arrow)"/>
+<path d="M 480,200 V 232" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#dotns-sweep-arrow)"/>
+<path d="M 340,280 H 208 Q 200,280 200,272 V 92 Q 200,84 208,84 H 360" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#dotns-sweep-arrow)"/>
+<path d="M 480,328 V 360" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#dotns-sweep-arrow)"/>
+<path d="M 410,416 V 428 Q 410,436 402,436 H 188 Q 180,436 180,444 V 504" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#dotns-sweep-arrow)"/>
+<path d="M 480,416 V 504" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#dotns-sweep-arrow)"/>
+<path d="M 550,416 V 428 Q 550,436 558,436 H 764 Q 772,436 772,444 V 504" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#dotns-sweep-arrow)"/>
+<path d="M 80,544 H 56 Q 48,544 48,536 V 76 Q 48,68 56,68 H 360" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#dotns-sweep-arrow)"/>
+<path d="M 180,584 V 616" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#dotns-sweep-arrow)"/>
+<rect x="290" y="260" width="20" height="12" rx="2" fill="#f5f5f5"/>
+<text x="300" y="269" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO</text>
+<rect x="488" y="338" width="28" height="12" rx="2" fill="#f5f5f5"/>
+<text x="502" y="347" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YES</text>
+<rect x="244" y="444" width="92" height="12" rx="2" fill="#f5f5f5"/>
+<text x="290" y="453" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">BODY UNREADABLE</text>
+<rect x="488" y="448" width="64" height="12" rx="2" fill="#f5f5f5"/>
+<text x="520" y="457" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NOT FOUND,</text>
+<rect x="488" y="462" width="92" height="12" rx="2" fill="#f5f5f5"/>
+<text x="534" y="471" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">ALL BODIES READ</text>
+<rect x="650" y="444" width="36" height="12" rx="2" fill="#f5f5f5"/>
+<text x="668" y="453" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FOUND</text>
+<rect x="56" y="496" width="20" height="12" rx="2" fill="#f5f5f5"/>
+<text x="66" y="505" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">NO</text>
+<rect x="188" y="594" width="28" height="12" rx="2" fill="#f5f5f5"/>
+<text x="202" y="603" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">YES</text>
+<rect x="360" y="40" width="240" height="72" rx="20" fill="#f5f5f5"/>
+<rect x="360" y="40" width="240" height="72" rx="20" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="480" y="80.5" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">Row SUBMITTING, no verdict</text>
+<rect x="360" y="144" width="240" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="360" y="144" width="240" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="480" y="168" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">Read at finalized block:</text>
+<text x="480" y="185" fill="#4f5d75" font-size="9" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle">signer nonce, row&#x27;s owner</text>
+<polygon points="480,232 620,280 480,328 340,280" fill="#f5f5f5"/>
+<polygon points="480,232 620,280 480,328 340,280" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+<text x="480" y="276.5" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">Nonce passed the row&#x27;s,</text>
+<text x="480" y="291.5" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">or mortality ran out?</text>
+<rect x="340" y="360" width="280" height="56" rx="6" fill="#f5f5f5"/>
+<rect x="340" y="360" width="280" height="56" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="480" y="384" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">Search the mortality window&#x27;s</text>
+<text x="480" y="401" fill="#4f5d75" font-size="9" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle">finalized bodies for the tx hash</text>
+<polygon points="180,504 280,544 180,584 80,544" fill="#f5f5f5"/>
+<polygon points="180,504 280,544 180,584 80,544" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="180" y="540.5" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">Five sweeps</text>
+<text x="180" y="555.5" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">in a row?</text>
+<rect x="380" y="504" width="200" height="64" rx="20" fill="#f5f5f5"/>
+<rect x="380" y="504" width="200" height="64" rx="20" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="480" y="532" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">Never landed:</text>
+<text x="480" y="549" fill="#4f5d75" font-size="9" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle">re-queue, no attempt</text>
+<rect x="644" y="504" width="256" height="64" rx="20" fill="#f5f5f5"/>
+<rect x="644" y="504" width="256" height="64" rx="20" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="772" y="532" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">Verdict from that block&#x27;s events</text>
+<text x="772" y="549" fill="#4f5d75" font-size="9" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle">(one attempt if unreadable)</text>
+<rect x="92" y="616" width="176" height="48" rx="20" fill="#f5f5f5"/>
+<rect x="92" y="616" width="176" height="48" rx="20" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="180" y="644.5" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">Re-queue, one attempt</text>
+<line x1="40" y1="696" x2="920" y2="696" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+<text x="40" y="712" fill="#4f5d75" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+<rect x="40" y="724" width="24" height="12" rx="6" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="72" y="733" fill="#4f5d75" font-size="8.5" font-family="&#x27;Geist&#x27;, system-ui, sans-serif">Row state / outcome</text>
+<rect x="200" y="725" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="220" y="733" fill="#4f5d75" font-size="8.5" font-family="&#x27;Geist&#x27;, system-ui, sans-serif">Sweep step</text>
+<polygon points="300,730 312,724 324,730 312,736" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+<text x="332" y="733" fill="#4f5d75" font-size="8.5" font-family="&#x27;Geist&#x27;, system-ui, sans-serif">Chain-evidence test (blocks and nonces, never time)</text>
+<polygon points="624,730 636,724 648,730 636,736" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="656" y="733" fill="#4f5d75" font-size="8.5" font-family="&#x27;Geist&#x27;, system-ui, sans-serif">Decision</text>
+<line x1="728" y1="730" x2="756" y2="730" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#dotns-sweep-arrow)"/>
+<text x="764" y="733" fill="#4f5d75" font-size="8.5" font-family="&#x27;Geist&#x27;, system-ui, sans-serif">Branch</text>
+      </svg>

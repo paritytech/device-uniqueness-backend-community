@@ -1,0 +1,367 @@
+# Maintainer handbook
+
+This is the starting point for someone who has to **own** the Device Uniqueness
+Backend (DUB): keep it building, keep it compatible with the chains it talks
+to, cut releases, and answer "why does it do that?". It assumes you know Rust
+and Docker, and nothing about this project.
+
+It does not repeat the other documents. It tells you what the system is in a
+few minutes, where each kind of knowledge lives, and what the recurring work
+looks like.
+
+| If you need… | Read |
+| --- | --- |
+| The mental model, the vocabulary and the routine work | this page |
+| Why the system is shaped this way, and the rules the code must keep | [architecture.md](architecture.md) |
+| How to deploy, run, monitor and repair it | [operations.md](operations.md) |
+| The HTTP API (generated from the code) | [api-reference/](api-reference/) |
+| Commands, conventions and gotchas, in short form | [AGENTS.md](../AGENTS.md) |
+| What changed in each release | [CHANGELOG.md](../CHANGELOG.md) |
+
+---
+
+## Contents
+
+- [The system in five minutes](#the-system-in-five-minutes)
+- [Glossary](#glossary)
+- [A tour of the repository](#a-tour-of-the-repository)
+- [Feature flags](#feature-flags)
+- [How a change gets in](#how-a-change-gets-in)
+- [Recipes](#recipes)
+- [Recurring duties](#recurring-duties)
+- [When a chain runtime changes](#when-a-chain-runtime-changes)
+- [Cutting a release](#cutting-a-release)
+- [Access a maintainer needs](#access-a-maintainer-needs)
+
+---
+
+## The system in five minutes
+
+**What it is for.** A phone app wants to give its user a name on Polkadot's
+People Chain, and wants to make sure that one physical phone cannot farm many
+names. DUB is the backend that sits between the app and the chains:
+
+1. The phone **proves it is a genuine device** running the genuine app (Apple
+   App Attest, Android Play Integrity or Android key attestation) and gets a
+   JWT.
+2. With that JWT it **claims a device name** such as `alice.07`. DUB checks the
+   claim, stores it, and later **writes it to the chains** on the user's
+   behalf, paying the fees.
+3. Around that core sit a few small services an app of this kind also needs:
+   device-name **search**, **invitation tickets**, **TURN credentials** for
+   WebRTC calls, and a **push notification** relay.
+
+**What it is not.** It does not run a chain, and it does not prove someone is a
+unique *person*: device uniqueness is one signal among several.
+
+### The big picture
+
+![System map of one environment: the Caddy edge in front of five HTTP services, three singleton workers and three Postgres databases, with signed transactions and reads against People Chain and Asset Hub](diagrams/system-map.svg)
+
+Solid arrows to a chain are **transactions the backend signs and pays for**;
+dotted ones are reads. Three things are worth noticing:
+
+- **Only `device-attestation-api` can mint a JWT.** Every other service only
+  verifies tokens, with the public key. This and other secret boundaries are
+  enforced by a script in CI, not just by convention.
+- **Registration is asynchronous.** The API stores a claim and answers `202`
+  at once; the chain writer puts it on chain afterwards. The database row, not
+  the chain, is the source of truth for a claim's progress.
+- **Three processes must never run twice**: the chain writer, the queue
+  advancer and the ticket pool. Each one signs transactions from a single
+  account (or guards an ordering), and two copies would fight over nonces.
+
+### One binary, many roles
+
+There is one Rust binary, `dub`, and one container image. A container becomes a
+particular service only through its argument: `dub --role turn-api`. `dub
+--list-roles` prints the eight roles. A ninth, `all-in-one`, serves all five HTTP
+services from one process for small deployments; it is hidden from
+`--list-roles` on purpose, because it puts every secret in one process (see
+[Deployment topologies](architecture.md#deployment-topologies)).
+
+### The life of a registration
+
+![Registration part 1, intake: the app gets a JWT, checks availability and posts a signed claim; device-attestation-api stores it as QUEUED or RESERVED and answers 202](diagrams/registration-lifecycle-a.svg)
+
+![Registration part 2, on chain: the queue promotes QUEUED rows; the chain writer submits PeopleLite.attest to People, records ASSIGNED, then reserves the name on Asset Hub](diagrams/registration-lifecycle-b.svg)
+
+![Registration part 3, searchable: Asset Hub emits NameReserved, username-indexer projects the labels, and the app finds the name through search](diagrams/registration-lifecycle-c.svg)
+
+Every step has a long list of edge cases (retries, reorgs, duplicate claims,
+runtime upgrades). They are written down, with the reason for each, in
+[architecture.md](architecture.md#registration-from-claim-to-chain).
+
+---
+
+## Glossary
+
+The terms the code, logs and docs use. When two names exist, the first is the
+one to prefer.
+
+| Term | Meaning |
+| --- | --- |
+| **device name** | The name a device registers, `base.NN`, e.g. `alice.07`. Always say *device name* in prose. The code, API and database still spell it `username` (`/api/v1/usernames`, `username_reservations`, `username-indexer`); treat those as identifiers, not vocabulary. |
+| **base** | The part before the dot (`alice`). |
+| **discriminator** (digits) | The two digits after the dot. `01`–`99` are offered; `00` never is. A base with all 99 taken is `EXHAUSTED`. |
+| **devicehood** | The status a registered device gets on People: proof that it is a distinct device. |
+| **personhood** | Proof that an account belongs to a unique human. DUB does not issue it. |
+| **reserved name** (full name) | An optional, undiscriminated *personhood* name (`alice`) a claim can reserve at the same time, sent as `dotns.reservedUsername`. If the chain refuses it, the whole registration fails, so intake checks it first. |
+| **candidate** | The on-chain account the device name is registered *for*. Proven by `candidateSignature`; deliberately not the same as the JWT subject. |
+| **JWT subject** | The per-install auth key the device logged in with. Used for rate limits and abuse caps, never as the beneficiary. |
+| **attester** (attester authority) | The on-chain account, `ATTESTER_ACCOUNT`, that vouches for registrations. Published at `GET /api/v1/attester`; clients sign against it. |
+| **signer** | The hot key the writer signs with. Either the attester itself or a delay-0 `Any` proxy of it. Must be funded on both chains. |
+| **outbox** | The `username_reservations` table: one row per claim, moved through its states by the writer. |
+| **People half / dotNS half** | The two independent state machines on one outbox row: `status` (registration on People) and `dotns_status` (the label on Asset Hub). |
+| **lane** | The writer's submission loop for one chain: the **People lane** and the **dotNS lane**. Each owns one nonce sequence. |
+| **nonce lane** | (signing account, chain). Exactly one process may submit on each. |
+| **dotNS** | The Polkadot naming system on Asset Hub. `DotnsGateway` is the pallet DUB calls (`reserve_name`); the contracts behind it (`DotnsPopController`, `DotnsRegistrar`) run on `pallet_revive`. |
+| **device-name label / full-name label** | What Asset Hub records per account in `DotnsGateway::AccountNames`: the device name (on-chain field `lite`) and, optionally, the personhood name (on-chain field `full`). |
+| **registration queue** | Optional throttle on free registrations, ordered by the subject's balance group (1–4). |
+| **voucher** | An operator-minted, single-use key (`voucher-mint` CLI) that skips the device gates and the queue (`INSTANT`). |
+| **PoUD** | Proof of unique device: the per-device checks at claim time (Apple DeviceCheck on iOS, Widevine evidence on Android). |
+| **M0 mode** | `AUTH_ENABLED=false`: platform attestation is a no-op, but a JWT is still issued and the account proof still checked. The default in `.env.example`. |
+| **DIM / invitation ticket** | Proof-of-Ink invitation; `invite-tickets` hands out pre-registered ticket keypairs. `ProofOfInk` is the only DIM. |
+| **ring-VRF proof** | An anonymous membership proof. `turn-api` accepts one instead of a JWT on `/turn/issue-with-proof`. |
+| **PoC** (proof of compute) | Optional hashing puzzle anonymous callers solve before searching. |
+| **chain contract** | The list of pallets, calls, storage items, etc. a role relies on. Checked when the role connects. |
+| **runtime shape** | Which variant of a runtime a chain runs (e.g. whether `attest` still takes the device name). The code detects it from metadata, never from a network name. |
+| **environment** (`ENV_ID`) | One deployment's set of services, e.g. `paseo-next-v2`. Several can share a host and an edge. |
+| **topology** | Standard (one process per service) or small (`all-in-one` + workers). |
+
+---
+
+## A tour of the repository
+
+```text
+crates/
+  dub/                  the binary: --role dispatch, route table, /api/v1/version, chain_contracts
+  device-attestation/   auth, claims, availability, outbox, queue, chain writer, voucher-mint CLI
+  username-indexer/     Asset Hub projection, search, proof-of-compute
+  invite-tickets/       ticket claim API + keypair pool
+  turn/                 TURN credential issuer (Cloudflare or coturn), ring-VRF proof route
+  notifications/        APNs / FCM relay
+  chain-types/          chain configs, extension tuples, chain-contract types and checks
+  chain-client/         reconnecting RPC client, signer, batched reads, adaptive batch size
+  jwt-verify/           JWT issue/verify, JWKS
+  http-common/          error envelope, JWT extractor, rate limiter, health, telemetry, metrics
+  chain-fixtures/       recorded runtime metadata + mock RPC (tests only)
+  apidoc-gen/           renders docs/api-reference (dev tool, `just openapi`)
+  routegen/             renders the gateway route table (dev tool, `just routes`)
+gateway/                the edge: Caddyfile (route table is generated) + its compose project
+observability/          Prometheus, Loki, Alloy, Grafana + the dashboard JSON
+helm/                   reference Kubernetes chart (not deployed by this repo)
+scripts/                CI gates, live-test runner, dev secrets, environment reset
+docs/                   this handbook, architecture, operations, API reference
+```
+
+Where to start reading the code:
+
+| To understand… | Start at |
+| --- | --- |
+| How a process becomes a role | `crates/dub/src/roles.rs`, `crates/dub/src/main.rs` |
+| Which service owns which URL | `crates/dub/src/routes/table.rs` |
+| The auth handshake | `crates/device-attestation/src/auth/token.rs` |
+| A device-name claim | `crates/device-attestation/src/usernames/register.rs` |
+| The outbox states and queries | `crates/device-attestation/src/chain/outbox.rs` |
+| The chain writer | `crates/device-attestation/src/chain/writer/` (`engine.rs`, `people.rs`, `dotns.rs`, `pipeline/`) |
+| What each role needs from each chain | `crates/dub/src/chain_contracts.rs` and the `contract` modules it gathers |
+| The schema | `crates/<service>/migrations/*.sql` (applied automatically at boot) |
+| Every config variable | `.env.example`, which documents each one |
+
+---
+
+## Feature flags
+
+Most behaviour that differs between deployments is behind a flag. Defaults are
+those in `.env.example`.
+
+| Flag | Default | Read by | What turning it on does |
+| --- | --- | --- | --- |
+| `AUTH_ENABLED` | `false` | device-attestation-api | Verifies platform attestation at `/auth/token`. Off is M0 mode. |
+| `ENFORCE_AUTH` | `false` | device-attestation-api | With `AUTH_ENABLED`, rejects failed attestation (`403`) instead of only logging it. |
+| `QUEUE_ENABLED` | `false` | api **and** writer (must match) | Free claims wait as `QUEUED` until `registration-queue` promotes them. |
+| `INTAKE_PAUSED` | `false` | device-attestation-api | `POST /usernames` answers `503`, so the outbox drains. Used before a People runtime upgrade. |
+| `REGISTRATION_VOUCHERS_ENABLED` | `false` | device-attestation-api | Accepts `lifetimePoUDVoucher` for an `INSTANT` claim. |
+| `DEVICE_CHECK_IOS_ENABLED` | `false` | device-attestation-api | Apple DeviceCheck: one free claim per iOS device. |
+| `WIDEVINE_DEDUP_ENABLED` / `_ENFORCE` | `false` | device-attestation-api | Android device-evidence check: log only, then enforce. |
+| `DOTNS_SETTLE_ENABLED` | `false` | writer | Writer pays to settle pending dotNS claims (costs the signer funds). |
+| `SPECULATIVE_INDEXING_ENABLED` | `true` | username-indexer | Indexes unfinalized blocks so new names are searchable sooner. |
+| `POC_ENABLED` | `false` | username-indexer | Anonymous search needs a solved proof-of-compute puzzle. |
+| `TURN_PROOF_ENABLED` | `false` | turn-api | Mounts `/turn/issue-with-proof` (ring-VRF instead of JWT). |
+| `TURN_PROVIDER` | `cloudflare` in code, `coturn` in `.env.example` | turn-api | Which TURN backend mints credentials. |
+| `METRICS_ENABLED` | `true` | every role | The Prometheus exporter on `:9090`. |
+
+---
+
+## How a change gets in
+
+![How a change gets in: regenerate the API reference and route table when they change, update the docs, run just check and just test-live-db, then open a pull request](diagrams/change-workflow.svg)
+
+CI (`.github/workflows/check.yml`) runs the offline gate, the Helm render
+checks, the Postgres suites and the dependency audit on every push and pull
+request. Two generated artifacts, the API reference and the edge route table,
+have tests that fail when they are stale, so you cannot forget to regenerate
+them.
+
+Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`,
+`chore:`). Pre-1.0, a breaking change bumps the **minor** version.
+
+---
+
+## Recipes
+
+### Add or change an HTTP endpoint
+
+1. Write the handler in the owning service crate and annotate it with
+   `#[utoipa::path(...)]`; derive `ToSchema` on its bodies.
+2. Register it in that crate's `src/openapi.rs` (`paths(...)` and
+   `components(schemas(...))`).
+3. If it is a new path prefix, add it to `crates/dub/src/routes/table.rs` and
+   run `just routes`. Update the hand-kept copy in the Helm `Ingress` too.
+4. Run `just openapi` and commit the regenerated `docs/api-reference/`.
+
+### Add a configuration variable
+
+1. Read it in the service's `config.rs`. Required values have **no** default
+   and fail at boot; never add a fallback for a secret, key or endpoint.
+2. Namespace it to its service if more than one service could mean different
+   things by it (`INVITE_TICKETS_DATABASE_URL`, not `DATABASE_URL`).
+3. Document it in `.env.example`.
+4. Pass it through in `docker-compose.yml` for the services that need it
+   (`KEY: ${KEY:-}` for secrets). If it is secret, add it to the allowlists in
+   `scripts/verify_compose_boundaries.sh`.
+5. Add it to the workload's `env`, `secretKeys` or `optionalSecretKeys` in
+   `helm/values.yaml`.
+
+### Read or call something new on a chain
+
+1. Add the item (pallet, call with argument names, storage entry with key
+   count, constant, event or runtime API) to the role's **chain contract**,
+   beside the code that uses it.
+2. Read it dynamically by name, into a local type that derives `DecodeAsType`.
+   Nothing is generated from metadata.
+3. Make sure the contract's test against the recorded runtimes in
+   `chain-fixtures` still passes. If the item exists only in a runtime shape
+   no fixture has, record one (the command is in `crates/chain-fixtures/src/lib.rs`).
+4. Run `just chain-contract` against the live chains you care about.
+
+### Add a role
+
+1. Add the role module to `crates/dub` and its name to `ROLES`.
+2. Add it to `dub::chain_contracts::every_role()`, or to `CHAIN_FREE_ROLES` if
+   it touches no chain. A test fails until you do.
+3. Add a compose service whose name equals the role. `scripts/verify_role_split.sh`
+   fails if the two disagree.
+4. Its `run()` starts with `http_common::telemetry::init("<service>")` and
+   `http_common::metrics::spawn("<service>")`, with its own service name, as
+   its first two lines.
+5. Add a scrape target in `observability/prometheus.yml` and a workload in the
+   Helm chart.
+
+### Add a database migration
+
+Add `crates/<service>/migrations/NNNN_description.sql`. It runs on the next
+boot, under an advisory lock. Never run migrations by hand. Migrations cannot be
+rolled back by deploying an older image: sqlx refuses to start against a schema
+newer than it knows. Take a backup before releasing one that drops anything.
+
+### Change a diagram in the docs
+
+Every diagram is `docs/diagrams/<name>.svg`, exported from `docs/diagrams/<name>.html`. Edit the
+HTML (plain inline SVG, so any editor works and a browser previews it), then regenerate the SVG with
+the diagram-design skill's `export_svg.py <name>.html <name>.svg --system-fonts`. Never edit the
+`.svg` by hand: the next export overwrites it. Keep identifiers in the diagram (status values,
+role names, routes) spelled exactly as in the code.
+
+### Change the Grafana dashboard
+
+Edit `observability/grafana/dashboards/dub-overview.json`, **increment its
+`version`**, and restart Grafana. Without the version bump Grafana silently
+keeps the old one.
+
+---
+
+## Recurring duties
+
+| How often | What | Where |
+| --- | --- | --- |
+| Every morning | Check the nightly **chain-contract** run is green. A red run means a runtime upgrade changed something a role uses; see the next section. | `.github/workflows/chain-contract.yml` (runs 03:17 UTC) |
+| Every pull request | Keep `check.yml` green, including the `cargo-deny` audit. | GitHub Actions |
+| When an advisory appears | Bump the dependency, or justify an exception in `deny.toml`. | `just deny` |
+| Before each runtime upgrade on a network you support | Read the upgrade's changes to `PeopleLite`, `Resources`, `DotnsGateway`, `ProofOfInk`, `Utility`, `Proxy`, and the transaction extensions. | [When a chain runtime changes](#when-a-chain-runtime-changes) |
+| Before each release | Record the runtimes it was tested against in `CHANGELOG.md`. | [Cutting a release](#cutting-a-release) |
+| When a test network is wiped | Operators re-provision chain accounts and reset the outbox. | [After a chain wipe](operations.md#after-a-chain-wipe) |
+| Rust toolchain bumps | `rust-toolchain.toml` pins the version; bump it deliberately and fix new clippy lints in the same change. | |
+
+---
+
+## When a chain runtime changes
+
+DUB is a client of chains it does not control. The design is that **one build
+works on every network**: every read and call is resolved by name against the
+live runtime, and each role checks its chain contract when it connects. So a
+runtime upgrade can:
+
+1. **Change nothing DUB uses.** Nothing to do.
+2. **Change an item DUB uses.** The nightly `chain-contract` run goes red and
+   names each item. Roles keep running until restarted; a restarted role
+   refuses to start (the writer's dotNS lane and `turn-api`'s ring roots park
+   instead).
+
+For case 2:
+
+![When the chain-contract run goes red: a new shape gets a fixture, code and contract for both shapes; a new extension goes into chain-types; a removed item needs a decision; then release before the upgrade](diagrams/runtime-upgrade.svg)
+
+Two upgrades need more than code:
+
+- **`PeopleLite.attest` drops the device name** (payload version `1` → `2`). Rows
+  signed in the old format cannot land on the new runtime, and only the client
+  can re-sign. Operators must drain the outbox first: [Draining the outbox for
+  a People runtime upgrade](operations.md#draining-the-outbox-for-a-people-runtime-upgrade).
+- **The dotNS gateway limits change** (validity window, batch weight). Deploy a
+  writer that reads the new shape first, then drain the dotNS backlog; see the
+  [dotNS gateway lane](operations.md#dotns-gateway-lane-asset-hub).
+
+Never key behaviour on a network name or `spec_name`: two networks report the
+same one. Detect the shape from metadata.
+
+---
+
+## Cutting a release
+
+![Cutting a release in seven steps: bump the version, add the changelog section with tested runtimes, merge, tag and push, let image.yml publish the image, dispatch release.yml, get the GitHub Release](diagrams/release-flow.svg)
+
+1. Bump `[workspace.package] version` in `Cargo.toml`.
+2. Add a `## [X.Y.Z]` section to `CHANGELOG.md`. The release notes are
+   generated from it. **List the runtimes the release was tested against**: the
+   People and Asset Hub `spec_name` / `spec_version` per reference deployment,
+   from the summary of the last green `chain-contract` run (dispatch one on the
+   release commit if the last is stale).
+3. Merge.
+4. Tag with git and push the tag. A tag created through the GitHub API starts
+   no workflow. The push starts `image.yml`, which publishes the `<tag>` image.
+5. When that run has finished, dispatch `release.yml` for the tag. It refuses a
+   tag that disagrees with `Cargo.toml` or the changelog, and pins the compose
+   bundles to the image only if the image is pullable.
+
+Nothing is pushed, tagged or released without an explicit decision to do so.
+
+---
+
+## Access a maintainer needs
+
+The code is public; these are the things around it that are not. When
+maintenance changes hands, go through this list and make sure each item has a
+current holder.
+
+| What | Why | Where it is referenced |
+| --- | --- | --- |
+| Write access to the GitHub repository, and membership of the code-owner team | Merging, tagging, dispatching workflows | `.github/CODEOWNERS` |
+| Docker Hub credentials for the image repository | `image.yml` publishes with them | `DOCKERHUB_USER` / `DOCKERHUB_PASSWORD` secrets, `PUBLIC_IMAGE_REPO` variable |
+| A contact for each reference network (paseo-next-v2, previewnet, polkadot-test) | Upgrade schedules, wipes, attester allowance, proxy setup | [Chain prerequisites](operations.md#chain-prerequisites) |
+| The attester authority and signer keys of any deployment you operate | Rotating or re-funding the writer | [Config and secret rotation](operations.md#config-and-secret-rotation) |
+| The inviter account of any deployment running invite-tickets | Topping up `AvailableInvites` | [Failure modes](operations.md#invite-tickets) |
+| Cloudflare Realtime TURN account (if used) | `TURN_API_TOKEN` / `TURN_KEY_ID` | [TURN](architecture.md#turn) |
+| Apple developer account (App Attest, DeviceCheck, APNs) and Google Cloud project (Play Integrity, FCM) of the shipping apps | Keys and credentials for attestation and push | `.env.example` |
+| The canonical device-name registration spec | The client contract the write path follows | [External references](architecture.md#external-references) |

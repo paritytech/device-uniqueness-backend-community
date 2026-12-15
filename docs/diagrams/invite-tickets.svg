@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg width="960" height="536" viewBox="0 0 960 536" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="invite-tickets-title invite-tickets-desc" id="invite-tickets-root">
+        <title id="invite-tickets-title">invite-tickets: pool and claim</title>
+        <desc id="invite-tickets-desc">The singleton invite-tickets-pool generates keypairs, registers them on People&#x27;s ProofOfInk and inserts them as available rows in invite_tickets; invite-tickets-api replicas claim one row with FOR UPDATE SKIP LOCKED and return a ticket-key signature over who to the app.</desc>
+        <defs>
+      <style>#invite-tickets-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', 'Noto Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #invite-tickets-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #invite-tickets-root .diagram-container { width: 100%; overflow-x: auto; }
+      @media print {
+#invite-tickets-root .diagram-container { overflow-x: visible; }
+}</style>
+          <marker id="invite-tickets-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="invite-tickets-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+          <marker id="invite-tickets-arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+<path d="M 560,112 H 720" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#invite-tickets-arrow)"/>
+<path d="M 440,144 V 224" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#invite-tickets-arrow)"/>
+<path d="M 440,368 V 288" fill="none" stroke="#bf4520" stroke-width="1.4" marker-end="url(#invite-tickets-arrow-accent)"/>
+<path d="M 176,388 H 320" fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#invite-tickets-arrow)"/>
+<path d="M 320,412 H 176" fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#invite-tickets-arrow)"/>
+<rect x="586" y="78" width="108" height="12" rx="2" fill="#f5f5f5"/>
+<text x="640" y="87" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">GENERATE KEYPAIRS,</text>
+<rect x="588" y="92" width="104" height="12" rx="2" fill="#f5f5f5"/>
+<text x="640" y="101" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">REGISTER ON CHAIN</text>
+<rect x="448" y="166" width="68" height="12" rx="2" fill="#f5f5f5"/>
+<text x="482" y="175" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">INSERT ROWS</text>
+<rect x="448" y="180" width="68" height="12" rx="2" fill="#f5f5f5"/>
+<text x="482" y="189" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">(available)</text>
+<rect x="448" y="310" width="80" height="12" rx="2" fill="#f5f5f5"/>
+<text x="488" y="319" fill="#bf4520" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">CLAIM ONE ROW</text>
+<rect x="448" y="324" width="128" height="12" rx="2" fill="#f5f5f5"/>
+<text x="512" y="333" fill="#bf4520" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">FOR UPDATE SKIP LOCKED</text>
+<rect x="188" y="420" width="120" height="12" rx="2" fill="#f5f5f5"/>
+<text x="248" y="429" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">TICKET-KEY SIGNATURE</text>
+<rect x="222" y="434" width="52" height="12" rx="2" fill="#f5f5f5"/>
+<text x="248" y="443" fill="#5a6580" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.06em">OVER who</text>
+<rect x="320" y="80" width="240" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="320" y="80" width="240" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<rect x="328" y="86" width="40" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+<text x="348" y="95" fill="#2d3142" font-size="7" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">WORKER</text>
+<text x="440" y="117" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">invite-tickets-pool</text>
+<text x="440" y="134" fill="#4f5d75" font-size="9" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle">singleton, inviter key</text>
+<rect x="720" y="80" width="200" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="720" y="80" width="200" height="64" rx="6" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<rect x="728" y="86" width="36" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.22"/>
+<text x="746" y="95" fill="#5a6580" font-size="7" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CHAIN</text>
+<text x="820" y="117" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">People</text>
+<text x="820" y="134" fill="#4f5d75" font-size="9" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle">ProofOfInk</text>
+<rect x="320" y="224" width="240" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="320" y="224" width="240" height="64" rx="6" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
+<rect x="328" y="230" width="20" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-width="0.8" stroke-opacity="0.50"/>
+<text x="338" y="239" fill="#4f5d75" font-size="7" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">PG</text>
+<text x="440" y="269.5" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">invite_tickets</text>
+<rect x="320" y="368" width="240" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="320" y="368" width="240" height="64" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+<rect x="328" y="374" width="28" height="12" rx="2" fill="none" stroke="#bf4520" stroke-width="0.8" stroke-opacity="0.50"/>
+<text x="342" y="383" fill="#bf4520" font-size="7" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">API</text>
+<text x="440" y="405" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">invite-tickets-api</text>
+<text x="440" y="422" fill="#4f5d75" font-size="9" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle">N replicas, no chain key</text>
+<rect x="40" y="368" width="136" height="64" rx="6" fill="#f5f5f5"/>
+<rect x="40" y="368" width="136" height="64" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+<rect x="48" y="374" width="40" height="12" rx="2" fill="none" stroke="#5a6580" stroke-width="0.8" stroke-opacity="0.40"/>
+<text x="68" y="383" fill="#5a6580" font-size="7" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">CLIENT</text>
+<text x="108" y="413.5" fill="#2d3142" font-size="12" font-weight="600" font-family="&#x27;Geist&#x27;, system-ui, sans-serif" text-anchor="middle">App (JWT)</text>
+<line x1="40" y1="472" x2="920" y2="472" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+<text x="40" y="488" fill="#4f5d75" font-size="8" font-family="&#x27;Geist Mono&#x27;, ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
+<rect x="40" y="501" width="14" height="10" rx="2" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+<text x="60" y="509" fill="#4f5d75" font-size="8.5" font-family="&#x27;Geist&#x27;, system-ui, sans-serif">Claim service</text>
+<rect x="156" y="501" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+<text x="176" y="509" fill="#4f5d75" font-size="8.5" font-family="&#x27;Geist&#x27;, system-ui, sans-serif">Pool worker</text>
+<rect x="264" y="501" width="14" height="10" rx="2" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
+<text x="284" y="509" fill="#4f5d75" font-size="8.5" font-family="&#x27;Geist&#x27;, system-ui, sans-serif">Postgres</text>
+<rect x="356" y="501" width="14" height="10" rx="2" fill="#2d3142" stroke="#2d3142" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.30"/>
+<text x="376" y="509" fill="#4f5d75" font-size="8.5" font-family="&#x27;Geist&#x27;, system-ui, sans-serif">Chain</text>
+<rect x="432" y="501" width="14" height="10" rx="2" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+<text x="452" y="509" fill="#4f5d75" font-size="8.5" font-family="&#x27;Geist&#x27;, system-ui, sans-serif">Caller</text>
+<line x1="512" y1="506" x2="540" y2="506" stroke="#bf4520" stroke-width="1.4" marker-end="url(#invite-tickets-arrow-accent)"/>
+<text x="548" y="509" fill="#4f5d75" font-size="8.5" font-family="&#x27;Geist&#x27;, system-ui, sans-serif">Claim</text>
+<line x1="604" y1="506" x2="632" y2="506" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#invite-tickets-arrow)"/>
+<text x="640" y="509" fill="#4f5d75" font-size="8.5" font-family="&#x27;Geist&#x27;, system-ui, sans-serif">Response</text>
+      </svg>

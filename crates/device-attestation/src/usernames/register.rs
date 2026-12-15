@@ -86,11 +86,11 @@ const DEVICE_TOKEN_HEADER: &str = "Device-Token-iOS";
     request_body = RegisterRequest,
     responses(
         (status = 202, description = "Reservation accepted into the outbox for on-chain registration. \
-          With the registration queue enabled (`QUEUE_ENABLED`) and the queue service live, the claim \
+          With the registration queue enabled (`QUEUE_ENABLED`), the claim \
           waits in the balance-priority queue and the body additionally carries \
           `registrationOutcome: \"QUEUED\"` plus the claim's queue standing (poll \
-          `GET /api/v1/registration/queue` for updates). A down queue service falls back to the \
-          direct registration path (no queue fields). With `REGISTRATION_VOUCHERS_ENABLED`, a valid \
+          `GET /api/v1/registration/queue` for updates). A down queue service does not change that: \
+          the claim still waits as `QUEUED`, and is promoted once the service is back. With `REGISTRATION_VOUCHERS_ENABLED`, a valid \
           `lifetimePoUDVoucher` bypasses the device gate and the queue: the reservation goes straight \
           to the writer and the body carries `registrationOutcome: \"INSTANT\"`. \
           One device name per account: when `candidateAccountId` already holds a claim (any status but \

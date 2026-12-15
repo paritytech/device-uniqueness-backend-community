@@ -55,6 +55,8 @@ Commit the regenerated output in the same change.
 - **New HTTP surface** is annotated with `#[utoipa::path(...)]` and registered
   in the service's `openapi.rs`, never hand-written into the API reference.
 
+[docs/maintainers.md](docs/maintainers.md) is the overview to read first: what
+the system does, a glossary, and recipes for the common kinds of change.
 `AGENTS.md` carries the fuller working notes — crate layout, gotchas, and the
 invariants that are easy to break. It is worth reading before a first
 non-trivial change, whether or not you use a coding agent.
